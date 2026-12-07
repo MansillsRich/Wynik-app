@@ -38,6 +38,8 @@ class AjustesPractica:
     evaluar_acordes: bool = False
     sensibilidad_manual: bool = False
     sensibilidad_microfono: int = SENSIBILIDAD_POR_DEFECTO
+    mostrar_bienvenida: bool = True
+    mostrar_ayuda_importacion: bool = True
 
     def corregidos(self) -> "AjustesPractica":
         if self.instrumento not in PERFILES or PERFILES[self.instrumento].experimental:
@@ -64,6 +66,8 @@ class AjustesPractica:
         self.sensibilidad_manual = bool(self.sensibilidad_manual)
         self.sensibilidad_microfono = int(min(max(int(self.sensibilidad_microfono), SENSIBILIDAD_MIN),
                                               SENSIBILIDAD_MAX))
+        self.mostrar_bienvenida = bool(self.mostrar_bienvenida)
+        self.mostrar_ayuda_importacion = bool(self.mostrar_ayuda_importacion)
         return self
 
 

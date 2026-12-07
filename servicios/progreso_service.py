@@ -5,8 +5,7 @@ Cada sesión terminada guarda su resumen: fecha, partitura, instrumento, modo, t
 aciertos por estado y precisión. Se conservan las 500 más recientes.
 """
 
-import datetime
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 from nucleo.sesion import SesionProgreso
 

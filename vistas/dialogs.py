@@ -234,9 +234,16 @@ def _abrir_selector_android(callback_ruta_seleccionada: Callable[[Optional[str]]
         return False
 
 
+def _filtros_selector_archivo(permitir_omr: Optional[bool] = None) -> tuple[list[str], str]:
+    """Devuelve (filtros, mensaje) para el selector de archivos según soporte OMR."""
+    from servicios.omr_service import filtros_selector_partitura
+    return filtros_selector_partitura(permitir_omr=permitir_omr)
+
+
 def abrir_selector_de_archivo(callback_ruta_seleccionada: Callable[[Optional[str]], None]) -> None:
     """
-    Abre el selector de archivos MusicXML (.xml, .musicxml, .mxl).
+    Abre el selector de archivos MusicXML (.xml, .musicxml, .mxl) y, en escritorio con
+    Audiveris disponible, también PDF e imágenes.
     Llama a `callback_ruta_seleccionada` con la ruta absoluta o None si se cancela.
     """
     from kivy.utils import platform
@@ -257,10 +264,11 @@ def abrir_selector_de_archivo(callback_ruta_seleccionada: Callable[[Optional[str
                 ruta_inicial = pos
                 break
 
+    filtros, mensaje_selector = _filtros_selector_archivo()
     elegido = {"ruta": None, "hecho": False}
     panel = Superficie(size_hint_y=None, height=min(dp(380), max(dp(160), Window.height * 0.5)),
                        padding=dp(6), fondo=list(tema.TINTA), borde=list(tema.TINTA), radio=dp(14))
-    selector = FileChooserListView(filters=["*.xml", "*.musicxml", "*.mxl"], path=ruta_inicial)
+    selector = FileChooserListView(filters=filtros, path=ruta_inicial)
     panel.add_widget(selector)
 
     def aceptar():
@@ -272,7 +280,7 @@ def abrir_selector_de_archivo(callback_ruta_seleccionada: Callable[[Optional[str
             elegido["hecho"] = True
             callback_ruta_seleccionada(elegido["ruta"])
 
-    vista = mostrar_dialogo("Importar partitura", "Elige un archivo MusicXML (.musicxml, .xml o .mxl).",
+    vista = mostrar_dialogo("Importar partitura", mensaje_selector,
                             icono="file-music-outline",
                             botones=(("Cancelar", "texto", None), ("Abrir", "primario", aceptar)),
                             contenido=panel, ancho_max_dp=640, al_cerrar=cerrar)
@@ -282,3 +290,98 @@ def abrir_selector_de_archivo(callback_ruta_seleccionada: Callable[[Optional[str
             elegido["ruta"] = seleccion[0]
             vista.dismiss()
     selector.bind(on_submit=doble_toque)
+
+
+MENSAJE_BIENVENIDA = (
+    "Bienvenido, muchas gracias por probar Wynik. Wynik aún se encuentra en desarrollo, "
+    "así que si encuentras errores o tienes ideas para implementar puedes enviarlos al correo: "
+    "wynikapp@gmail.com.\n\n"
+    "Aún no contamos con presencia en tiendas de aplicaciones, por lo que no tenemos firmas "
+    "de aplicaciones; esto quiere decir que al instalar la app (en Android) o ejecutar la app "
+    "en otras plataformas (Linux, Windows, Mac) pueden saltar mensajes de advertencia por "
+    "origen desconocido.\n\n"
+    "La app no se conecta al Wi-Fi, por lo que no envía datos, y también tenemos nuestro "
+    "repositorio de la app público para que cualquiera pueda inspeccionarlo; el enlace es: "
+    "https://github.com/MansillsRich/Wynik-app."
+)
+
+
+MENSAJE_AYUDA_IMPORTACION = (
+    "Si estás usando la versión de escritorio de Wynik (Linux, Windows o Mac), puedes usar "
+    "otros tipos de archivos para cargar partituras en vez de solo archivos MusicXML: puedes "
+    "cargar partituras en PDF o imágenes. La calidad del traspaso depende de la calidad del "
+    "formato; recomendamos fuertemente que, si usarás esta función, sea con PDF en alta "
+    "calidad para así traspasar la mayor parte de las notas correctamente. Si la calidad del "
+    "PDF o imagen es baja, provocará errores en el traspaso de notas.\n\n"
+    "Si eres usuario de Android (celular), solo puedes cargar archivos MusicXML debido a las "
+    "limitaciones de código; la forma más fácil es buscar en la web: «[Nombre canción] "
+    "partitura [Instrumento] xml» o «musicxml»."
+)
+
+
+def _mostrar_aviso_con_casilla(
+    titulo: str,
+    mensaje: str,
+    icono: str,
+    al_confirmar: Callable[[bool], None],
+    al_cerrar_sin_confirmar: Optional[Callable[[bool], None]] = None,
+    ancho_max_dp: float = 520,
+) -> None:
+    """Muestra un diálogo informativo con casilla 'No volver a mostrar' y botón 'Entiendo'."""
+    from kivy.metrics import dp, sp
+    from kivy.uix.boxlayout import BoxLayout
+    from kivy.uix.checkbox import CheckBox
+
+    from .componentes import Etiqueta
+
+    fila = BoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(40))
+    casilla = CheckBox(active=False, size_hint=(None, None), size=(dp(32), dp(32)),
+                       pos_hint={"center_y": 0.5}, color=tema.PRIMARIO)
+    etiqueta = Etiqueta(text="No volver a mostrar", font_size=sp(tema.T_SECUNDARIO),
+                        color=tema.TINTA, pos_hint={"center_y": 0.5})
+    fila.add_widget(casilla)
+    fila.add_widget(etiqueta)
+
+    notificado = {"hecho": False}
+
+    def confirmar():
+        if not notificado["hecho"]:
+            notificado["hecho"] = True
+            al_confirmar(bool(casilla.active))
+
+    def cerrar():
+        if not notificado["hecho"]:
+            notificado["hecho"] = True
+            cb = al_cerrar_sin_confirmar or al_confirmar
+            cb(bool(casilla.active))
+
+    mostrar_dialogo(
+        titulo,
+        mensaje,
+        icono=icono,
+        botones=(("Entiendo", "primario", confirmar),),
+        contenido=fila,
+        ancho_max_dp=ancho_max_dp,
+        al_cerrar=cerrar,
+    )
+
+
+def mostrar_bienvenida(al_confirmar: Callable[[bool], None]) -> None:
+    """Muestra el aviso inicial de bienvenida con casilla 'No volver a mostrar'."""
+    _mostrar_aviso_con_casilla(
+        "Bienvenido a Wynik",
+        MENSAJE_BIENVENIDA,
+        "music-circle-outline",
+        al_confirmar,
+    )
+
+
+def mostrar_ayuda_importacion(al_confirmar: Callable[[bool], None]) -> None:
+    """Muestra la guía de formatos al abrir archivos, con casilla 'No volver a mostrar'."""
+    _mostrar_aviso_con_casilla(
+        "Importar partituras",
+        MENSAJE_AYUDA_IMPORTACION,
+        "file-music-outline",
+        al_confirmar,
+        al_cerrar_sin_confirmar=lambda _marcado: None,
+    )

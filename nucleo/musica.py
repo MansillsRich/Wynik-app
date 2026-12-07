@@ -82,14 +82,6 @@ def frecuencia_a_midi(frecuencia_hz: Numero, la4: float = LA4_HZ) -> float:
     return MIDI_LA4 + 12.0 * math.log2(frecuencia_hz / la4)
 
 
-def cents_entre(frecuencia_hz: Numero, referencia_hz: Numero) -> float:
-    """Distancia en cents de `frecuencia_hz` respecto de `referencia_hz` (positiva si es más aguda)."""
-    for valor in (frecuencia_hz, referencia_hz):
-        if not _es_numero_finito(valor) or valor <= 0:
-            raise ErrorAltura(f"Frecuencia no válida: {valor!r}")
-    return 1200.0 * math.log2(frecuencia_hz / referencia_hz)
-
-
 def midi_mas_cercano(midi: Numero) -> int:
     """Semitono más cercano. Un empate exacto (medio semitono) se resuelve hacia arriba."""
     if not _es_numero_finito(midi):

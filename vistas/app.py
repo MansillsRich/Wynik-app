@@ -18,6 +18,7 @@ superpuestos, avisos «[Factory] Ignored class … re-declaration»).
 """
 
 import os
+import threading
 import time
 
 from kivy.clock import Clock
@@ -52,6 +53,10 @@ from servicios import (
     cargar_progreso,
     registrar_sesion,
     resumen_por_partitura,
+    ErrorOMR,
+    convertir_a_musicxml,
+    es_archivo_omr,
+    omr_disponible,
 )
 
 # Vistas y componentes UI
@@ -102,6 +107,8 @@ class WynikApp(MDApp):
     tolerancia_ms = NumericProperty(150)
     seguir_de_largo = BooleanProperty(True)          # True: seguir el tempo; False: esperar
     evaluar_acordes = BooleanProperty(False)         # False: solo melodía; True: acorde completo
+    mostrar_bienvenida = BooleanProperty(True)       # mostrar aviso inicial al abrir la app
+    mostrar_ayuda_importacion = BooleanProperty(True)  # mostrar guía de formatos al abrir archivos
     notacion_solfeo = BooleanProperty(False)
     calibrar_al_iniciar = BooleanProperty(True)
     sensibilidad_manual = BooleanProperty(False)
@@ -130,6 +137,9 @@ class WynikApp(MDApp):
     pantalla_anterior = StringProperty("menu")
     convencion_guitarra = StringProperty("auto")     # auto | sonora | escrita_octava_alta
     convencion_elegible = BooleanProperty(False)     # la guitarra ambigua deja elegir
+    partitura_multiparte = BooleanProperty(False)
+    parte_seleccionada_id = StringProperty("")
+    partes_disponibles = ListProperty([])          # [{"id", "nombre", "notas", "perfil"}]
     usar_vista_simple = BooleanProperty(False)       # usar PartituraSimpleScreen en lugar de InterpreteScreen
     escala_fuente = NumericProperty(1.0)             # escala del tamaño de fuente (1.0 = normal, 1.15 = grande, 1.3 = muy grande)
 
@@ -242,6 +252,7 @@ class WynikApp(MDApp):
         self._guia_detenida_en = None   # instante en que se detuvo la guía (guarda de la cola)
         self._evento_espera_guia = None
         self._convenciones = {}         # ruta → convención de guitarra elegida en esta sesión
+        self._partes_por_ruta = {}      # ruta → id de parte elegida en esta sesión
         self._atras_hasta = float("-inf")  # plazo de la segunda pulsación de «Atrás»
         self._ruta_actual = None
         self.reproductor = None         # servicios.reproductor_guia.ReproductorGuia
@@ -261,6 +272,17 @@ class WynikApp(MDApp):
         self._refrescar_lista_partituras()
         self._actualizar_textos_configuracion()
         self.refrescar_inicio()
+        if self.mostrar_bienvenida:
+            Clock.schedule_once(lambda _dt: self._mostrar_bienvenida_inicial(), 0.15)
+
+    def _mostrar_bienvenida_inicial(self):
+        from .dialogs import mostrar_bienvenida
+        mostrar_bienvenida(self._al_cerrar_bienvenida)
+
+    def _al_cerrar_bienvenida(self, no_volver_a_mostrar: bool):
+        if no_volver_a_mostrar and self.mostrar_bienvenida:
+            self.mostrar_bienvenida = False
+            self._guardar_ajustes(inmediato=True)
 
     def _solicitar_permisos_android(self, callback=None):
         try:
@@ -435,6 +457,8 @@ class WynikApp(MDApp):
         self.volumen_audio = ajustes.volumen_guia
         self.usar_vista_simple = getattr(ajustes, "vista_simple", False)
         self.escala_fuente = float(getattr(ajustes, "escala_fuente", 1.0))
+        self.mostrar_bienvenida = bool(getattr(ajustes, "mostrar_bienvenida", True))
+        self.mostrar_ayuda_importacion = bool(getattr(ajustes, "mostrar_ayuda_importacion", True))
         from kivy.metrics import Metrics
         Metrics.fontscale = self.escala_fuente
 
@@ -468,7 +492,9 @@ class WynikApp(MDApp):
             escala_fuente=float(self.escala_fuente),
             evaluar_acordes=bool(self.evaluar_acordes),
             sensibilidad_manual=bool(self.sensibilidad_manual),
-            sensibilidad_microfono=int(self.sensibilidad_microfono)))
+            sensibilidad_microfono=int(self.sensibilidad_microfono),
+            mostrar_bienvenida=bool(self.mostrar_bienvenida),
+            mostrar_ayuda_importacion=bool(self.mostrar_ayuda_importacion)))
 
     def _perfil(self):
         from nucleo.instrumentos import PERFILES, perfil_de_guitarra
@@ -862,12 +888,63 @@ class WynikApp(MDApp):
     # =========================================================================
 
     def subir_partitura(self):
+        if self.mostrar_ayuda_importacion:
+            from .dialogs import mostrar_ayuda_importacion
+            mostrar_ayuda_importacion(self._al_confirmar_ayuda_importacion)
+            return
+        abrir_selector_de_archivo(self._partitura_seleccionada)
+
+    def _al_confirmar_ayuda_importacion(self, no_volver_a_mostrar: bool):
+        if no_volver_a_mostrar and self.mostrar_ayuda_importacion:
+            self.mostrar_ayuda_importacion = False
+            self._guardar_ajustes(inmediato=True)
         abrir_selector_de_archivo(self._partitura_seleccionada)
 
     def _partitura_seleccionada(self, ruta):
         if not ruta:
             return
+        if omr_disponible() and es_archivo_omr(ruta):
+            self._importar_con_omr(ruta)
+            return
         if self._cargar_partitura(ruta, agregar=True):
+            self.change_screen("ajustes_inicio")
+
+    def _importar_con_omr(self, ruta: str) -> None:
+        nombre_archivo = os.path.basename(ruta)
+        dialogo_espera = self._dialogo(
+            "Convirtiendo partitura",
+            f"Procesando «{nombre_archivo}» con Audiveris...\nEsto puede tardar unos segundos.",
+            icono="file-music-outline",
+            botones=(("Segundo plano", "texto", None),),
+        )
+
+        def tarea():
+            ruta_mxl = None
+            error_msg = None
+            try:
+                ruta_mxl = convertir_a_musicxml(ruta)
+            except ErrorOMR as error:
+                error_msg = str(error)
+            except Exception as error:  # noqa: BLE001 - un fallo de OMR no debe cerrar la app
+                error_msg = f"Error inesperado al convertir la partitura: {error}"
+            Clock.schedule_once(
+                lambda _dt: self._finalizar_importacion_omr(ruta, dialogo_espera, ruta_mxl, error_msg),
+                0,
+            )
+
+        threading.Thread(target=tarea, daemon=True).start()
+
+    def _finalizar_importacion_omr(self, ruta_original: str, dialogo_espera, ruta_mxl, error_msg) -> None:
+        if dialogo_espera is not None:
+            try:
+                dialogo_espera.dismiss()
+            except Exception:  # noqa: BLE001
+                pass
+        if error_msg:
+            self._error("No se pudo convertir el PDF/imagen", error_msg)
+            return
+        nombre_base = os.path.splitext(os.path.basename(ruta_original))[0]
+        if self._cargar_partitura(ruta_mxl, nombre=nombre_base, agregar=True):
             self.change_screen("ajustes_inicio")
 
     def _mostrar_datos_partitura(self):
@@ -880,6 +957,37 @@ class WynikApp(MDApp):
         contenedor.clear_widgets()
         for icono, texto in getattr(self, "_datos_partitura", []):
             contenedor.add_widget(Chip(icono=icono, texto=texto))
+
+    def _mostrar_selector_parte(self):
+        """Opciones para elegir la parte activa en «Preparar la práctica»."""
+        try:
+            contenedor = self.root.get_screen("ajustes_inicio").ids.selector_parte
+        except Exception:  # noqa: BLE001 - sin interfaz (simulaciones)
+            return
+        from .componentes import Opcion
+        contenedor.clear_widgets()
+        if not self.partitura_multiparte:
+            return
+        conteo_nombres: dict[str, int] = {}
+        for item in self.partes_disponibles:
+            nombre = item["nombre"]
+            conteo_nombres[nombre] = conteo_nombres.get(nombre, 0) + 1
+        vistos: dict[str, int] = {}
+        for item in self.partes_disponibles:
+            nombre = item["nombre"]
+            if conteo_nombres[nombre] > 1:
+                vistos[nombre] = vistos.get(nombre, 0) + 1
+                etiqueta = f"{nombre} {vistos[nombre]}"
+            else:
+                etiqueta = nombre
+            parte_id = item["id"]
+            opcion = Opcion(
+                texto=etiqueta,
+                detalle=f"{item['notas']} notas",
+                activa=(parte_id == self.parte_seleccionada_id),
+            )
+            opcion.bind(on_release=lambda _btn, pid=parte_id: self.seleccionar_parte(pid))
+            contenedor.add_widget(opcion)
 
     def _cargar_partitura(self, ruta: str, nombre: str = None, agregar: bool = False,
                           registrar_analitica: bool = True) -> bool:
@@ -899,61 +1007,42 @@ class WynikApp(MDApp):
             self._error("No se pudo abrir la partitura",
                         "No se pudo abrir la partitura. Comprueba que es un archivo MusicXML válido.")
             return False
-        linea = partitura.linea_de_practica()
-        if not linea:
+        partes_info = []
+        for idx, p in enumerate(partitura.partes):
+            linea_p = partitura.linea_de_practica(p.id)
+            if linea_p:
+                partes_info.append({
+                    "id": p.id,
+                    "nombre": p.nombre or f"Parte {idx + 1}",
+                    "notas": len(linea_p),
+                    "perfil": p.perfil or "",
+                })
+        if not partes_info:
             self._error("Partitura sin notas", "La partitura no contiene notas que practicar.")
             return False
-        self.detener_escucha()
-        self.detener_audio()
         self.partitura = partitura
-        self.notas_partitura = [ataque_a_nota(a) for a in linea]
+        self.partes_disponibles = partes_info
+        self.partitura_multiparte = len(partes_info) > 1
+        parte_preferida = self._partes_por_ruta.get(ruta)
+        ids_validos = {item["id"] for item in partes_info}
+        parte_inicial = parte_preferida if parte_preferida in ids_validos else partes_info[0]["id"]
         self.nombre_partitura = nombre or os.path.splitext(os.path.basename(ruta))[0]
         self.tempo_partitura = partitura.tempo.negras_por_minuto_en(0.0)
-        parte = partitura.partes[0]
-        try:
-            from nucleo.notacion import disponer
-            self.disposicion_partitura = disponer(parte)
-        except Exception as error:  # noqa: BLE001 - sin dibujo la práctica sigue funcionando
-            import traceback
-            print(f"[Wynik] No se pudo maquetar la partitura: {error}\n{traceback.format_exc()}")
-            self.disposicion_partitura = None
-        compases = max((e.compas or 0) for e in parte.eventos) if parte.eventos else 0
-        acordes = sum(1 for a in linea if a.es_acorde)
-        resumen = f"{len(linea)} notas · {compases} compases · ♩ = {self.tempo_partitura:.0f} · parte «{parte.nombre}»"
-        if acordes:
-            resumen += f" · {acordes} acordes"
-        self.resumen_partitura = resumen
         self.avisos_partitura = "\n".join(partitura.avisos)
-        datos = [("music-note-outline", f"{len(linea)} notas"), ("view-week-outline", f"{compases} compases"),
-                 ("metronome", f"♩ = {self.tempo_partitura:.0f}"), ("account-music-outline", parte.nombre or "Parte 1")]
-        if acordes:
-            datos.append(("music-note-outline", f"{acordes} acordes"))
-        self._datos_partitura = datos
-        self._mostrar_datos_partitura()
-        from nucleo.musica import OrigenTransposicion
-        self.convencion_guitarra = convencion
-        self.convencion_elegible = (parte.perfil == "guitarra" and parte.transposicion.origen in
-                                    (OrigenTransposicion.INDETERMINADA, OrigenTransposicion.CONFIGURADA))
-        from nucleo.instrumentos import PERFILES
-        perfil_parte = PERFILES.get(parte.perfil) if parte.perfil else None
-        if perfil_parte is not None and not perfil_parte.experimental:
-            self.instrumento = perfil_parte.clave
+        if not self._aplicar_parte(parte_inicial, convencion=convencion):
+            self._error("Partitura sin notas", "La partitura no contiene notas que practicar.")
+            return False
         if agregar:
             self.historial_partituras = agregar_al_historial(
                 self.historial_partituras, self.nombre_partitura, ruta)
         self._ruta_actual = ruta
         self._actualizar_ultima(ruta)
         self._refrescar_lista_partituras()
-        self.controlador = None
-        self.sonido_guia = None
-        self.reproductor = None
-        self._timbre_cargado = None
-        self._reiniciar_resultados()
-        self._aplicar_estado("lista")
-        self._actualizar_textos_configuracion()
-        self._actualizar_info_audio()
-        self._mostrar_nota(0)
         if registrar_analitica:
+            parte = partitura.parte(self.parte_seleccionada_id)
+            linea = partitura.linea_de_practica(self.parte_seleccionada_id)
+            compases = max((e.compas or 0) for e in parte.eventos) if parte.eventos else 0
+            acordes = sum(1 for a in linea if a.es_acorde)
             self._analytics_funnel_id = generar_id_analitica("fnl")
             self._analytics_practice_id = None
             self._analytics_practice_started_at = None
@@ -975,6 +1064,80 @@ class WynikApp(MDApp):
                 },
                 self._analytics_funnel_id,
             )
+        return True
+
+    def _aplicar_parte(self, parte_id: str, convencion: str = "auto") -> bool:
+        """Activa una parte de `self.partitura` para práctica y guía de audio."""
+        if self.partitura is None:
+            return False
+        try:
+            parte = self.partitura.parte(parte_id)
+        except KeyError:
+            return False
+        linea = self.partitura.linea_de_practica(parte_id)
+        if not linea:
+            return False
+        from servicios.partitura_service import ataque_a_nota
+        self.detener_escucha()
+        self.detener_audio()
+        if self.sonido_guia:
+            try:
+                self.sonido_guia.stop()
+                self.sonido_guia.unload()
+            except Exception:  # noqa: BLE001
+                pass
+        self.sonido_guia = None
+        self.reproductor = None
+        self._timbre_cargado = None
+        self.posicion_audio_actual = 0
+        self.tiempo_actual_str = "00:00"
+        self.parte_seleccionada_id = parte.id
+        self.notas_partitura = [ataque_a_nota(a) for a in linea]
+        try:
+            from nucleo.notacion import disponer
+            self.disposicion_partitura = disponer(parte)
+        except Exception as error:  # noqa: BLE001 - sin dibujo la práctica sigue funcionando
+            import traceback
+            print(f"[Wynik] No se pudo maquetar la partitura: {error}\n{traceback.format_exc()}")
+            self.disposicion_partitura = None
+        compases = max((e.compas or 0) for e in parte.eventos) if parte.eventos else 0
+        acordes = sum(1 for a in linea if a.es_acorde)
+        resumen = f"{len(linea)} notas · {compases} compases · ♩ = {self.tempo_partitura:.0f} · parte «{parte.nombre}»"
+        if acordes:
+            resumen += f" · {acordes} acordes"
+        self.resumen_partitura = resumen
+        datos = [("music-note-outline", f"{len(linea)} notas"), ("view-week-outline", f"{compases} compases"),
+                 ("metronome", f"♩ = {self.tempo_partitura:.0f}"), ("account-music-outline", parte.nombre or "Parte 1")]
+        if acordes:
+            datos.append(("music-note-outline", f"{acordes} acordes"))
+        self._datos_partitura = datos
+        self._mostrar_datos_partitura()
+        self._mostrar_selector_parte()
+        from nucleo.musica import OrigenTransposicion
+        self.convencion_guitarra = convencion
+        self.convencion_elegible = (parte.perfil == "guitarra" and parte.transposicion.origen in
+                                    (OrigenTransposicion.INDETERMINADA, OrigenTransposicion.CONFIGURADA))
+        from nucleo.instrumentos import PERFILES
+        perfil_parte = PERFILES.get(parte.perfil) if parte.perfil else None
+        if perfil_parte is not None and not perfil_parte.experimental:
+            self.instrumento = perfil_parte.clave
+        self.controlador = None
+        self._reiniciar_resultados()
+        self._aplicar_estado("lista")
+        self._actualizar_textos_configuracion()
+        self._actualizar_info_audio()
+        self._mostrar_nota(0)
+        return True
+
+    def seleccionar_parte(self, parte_id: str) -> bool:
+        """Cambia la parte activa de la partitura actual y reinicia la guía de audio."""
+        if self.partitura is None or not parte_id or parte_id == self.parte_seleccionada_id:
+            return False
+        if not self._aplicar_parte(parte_id, convencion=self.convencion_guitarra):
+            return False
+        ruta = getattr(self, "_ruta_actual", None)
+        if ruta:
+            self._partes_por_ruta[ruta] = parte_id
         return True
 
     def cambiar_convencion_guitarra(self, convencion: str):
@@ -1132,10 +1295,12 @@ class WynikApp(MDApp):
         if all(n.get("inicio_s") is not None for n in self.notas_partitura):
             total = self.partitura.duracion_s if self.partitura is not None else None
             ruta_wav = generar_guia(self.notas_partitura, self._ruta_guia(),
-                                    factor_tempo=self.factor_tempo, duracion_total_s=total, timbre=timbre)
+                                    factor_tempo=self.factor_tempo, duracion_total_s=total,
+                                    timbre=timbre, saltar_silencio_inicial=True)
         else:
             ruta_wav = generar_audio_guia(self.notas_partitura, self.bpm * self.factor_tempo,
-                                          self._ruta_guia(), timbre=timbre)
+                                          self._ruta_guia(), timbre=timbre,
+                                          saltar_silencio_inicial=True)
         self._timbre_cargado = timbre
         if ruta_wav and os.path.exists(ruta_wav):
             self.sonido_guia = SoundLoader.load(ruta_wav)
@@ -1159,9 +1324,11 @@ class WynikApp(MDApp):
         nombres = {"piano": "Sonido de piano", "guitarra": "Sonido de guitarra"}
         texto = nombres.get(self._timbre_guia(), "Tono puro")
         if self.reproductor is None and self.notas_partitura and not self.reproduciendo_audio:
+            inicio_min = min((n.get("inicio_s") or 0) for n in self.notas_partitura)
             fin = max((n.get("inicio_s") or 0) + (n.get("duracion_s") or 0) for n in self.notas_partitura)
             total = self.partitura.duracion_s if self.partitura is not None else fin
-            self.duracion_audio_total = max(total, fin) / max(self.factor_tempo, 0.01)
+            duracion_neta = max(0.0, max(total, fin) - inicio_min)
+            self.duracion_audio_total = duracion_neta / max(self.factor_tempo, 0.01)
             self.duracion_total_str = formatear_tiempo(self.duracion_audio_total)
         if self.notas_partitura:
             texto += f" · {self.duracion_total_str}"

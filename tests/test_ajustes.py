@@ -19,6 +19,8 @@ class TestAjustes(unittest.TestCase):
         self.assertFalse(ajustes.vista_simple)
         self.assertFalse(ajustes.sensibilidad_manual)
         self.assertEqual(ajustes.sensibilidad_microfono, 50)
+        self.assertTrue(ajustes.mostrar_bienvenida)
+        self.assertTrue(ajustes.mostrar_ayuda_importacion)
 
     def test_sensibilidad_rango_y_perfil_manual(self):
         bajo = AjustesPractica(sensibilidad_manual=True, sensibilidad_microfono=-15).corregidos()
@@ -63,6 +65,26 @@ class TestAjustes(unittest.TestCase):
         self.assertEqual(corregidos.la4, 450.0)  # maximo 450
         self.assertEqual(corregidos.factor_tempo, 1.5)  # maximo 1.5
         self.assertEqual(corregidos.tolerancia_ms, 150)  # valor por defecto si invalido
+
+    def test_persistencia_mostrar_bienvenida_y_mensaje(self):
+        import tempfile
+        from unittest import mock
+        from servicios.ajustes_service import cargar_ajustes, guardar_ajustes
+
+        dialogs_src = (Path(__file__).resolve().parent.parent / "vistas" / "dialogs.py").read_text(encoding="utf-8")
+        self.assertIn("wynikapp@gmail.com", dialogs_src)
+        self.assertIn("https://github.com/MansillsRich/Wynik-app", dialogs_src)
+        self.assertIn("MENSAJE_AYUDA_IMPORTACION", dialogs_src)
+        self.assertIn("No volver a mostrar", dialogs_src)
+        self.assertIn("Entiendo", dialogs_src)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ruta_ajustes = str(Path(tmp) / "ajustes_wynik.json")
+            with mock.patch("servicios.ajustes_service.ARCHIVO_AJUSTES", ruta_ajustes):
+                guardar_ajustes(AjustesPractica(mostrar_bienvenida=False, mostrar_ayuda_importacion=False))
+                leidos = cargar_ajustes()
+                self.assertFalse(leidos.mostrar_bienvenida)
+                self.assertFalse(leidos.mostrar_ayuda_importacion)
 
 
 if __name__ == "__main__":

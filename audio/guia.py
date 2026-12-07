@@ -120,11 +120,22 @@ def _onda(frecuencias: Sequence[float], t: np.ndarray, duracion_s: float, timbre
 
 
 def sintetizar(sonidos: Sequence[SonidoGuia], frecuencia_muestreo: int = FRECUENCIA_GUIA,
-               duracion_total_s: Optional[float] = None, timbre: str = "seno") -> GuiaSintetizada:
+               duracion_total_s: Optional[float] = None, timbre: str = "seno",
+               saltar_silencio_inicial: bool = False) -> GuiaSintetizada:
     """Cada sonido con ataque de 5 ms, decaimiento y relajación de 10 ms; `timbre` elige el
-    contenido armónico (ver el docstring del módulo)."""
+    contenido armónico (ver el docstring del módulo). Si `saltar_silencio_inicial` es True,
+    desplaza el inicio para que la primera nota suene en t=0."""
     if timbre not in TIMBRES:
         raise ValueError(f"Timbre desconocido: {timbre}")
+    if saltar_silencio_inicial and sonidos:
+        desfase = min(s.inicio_s for s in sonidos)
+        if desfase > 0.0:
+            sonidos = [
+                SonidoGuia(max(0.0, s.inicio_s - desfase), s.duracion_s, s.frecuencias_hz)
+                for s in sonidos
+            ]
+            if duracion_total_s is not None:
+                duracion_total_s = max(0.0, duracion_total_s - desfase)
     sr = int(frecuencia_muestreo)
     fin = max((s.inicio_s + s.duracion_s for s in sonidos), default=0.0)
     total = max(fin, duracion_total_s or 0.0)

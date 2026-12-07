@@ -16,6 +16,7 @@ temp_guia.wav
 *.wav
 .cache/
 data/
+ejemplos/
 # Archivos de asistentes de desarrollo y diagnóstico
 .aider*
 DIAGNOSTICO_IMPLEMENTACION_ANALYTICS.md

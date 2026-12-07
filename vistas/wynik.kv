@@ -300,6 +300,16 @@ ScreenManager:
                                     detalle: "mismas notas"
                                     activa: app.convencion_guitarra in ("auto", "sonora")
                                     on_release: app.cambiar_convencion_guitarra("sonora")
+                        # Parte a reproducir y practicar (solo en partituras multiparte)
+                        Tarjeta:
+                            visible: app.partitura_multiparte
+                            Seccion:
+                                text: "Parte a reproducir y practicar"
+                            Secundario:
+                                text: "Esta partitura tiene varias voces o instrumentos. Elige cuál quieres escuchar y practicar."
+                            GrupoOpciones:
+                                id: selector_parte
+                                ancho_minimo: dp(140)
                         # Referencia de audio
                         Tarjeta:
                             BoxLayout:

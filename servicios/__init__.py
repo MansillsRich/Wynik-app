@@ -42,6 +42,11 @@ _ORIGEN = {
     "registrar_sesion_practica": "progreso_service",
     "SesionProgreso": "progreso_service",
     "resumen_por_partitura": "progreso_service",
+    "ErrorOMR": "omr_service",
+    "convertir_a_musicxml": "omr_service",
+    "es_archivo_omr": "omr_service",
+    "omr_disponible": "omr_service",
+    "omr_soportado_en_plataforma": "omr_service",
 }
 
 __all__ = list(_ORIGEN)
