@@ -11,9 +11,12 @@ venv/
 historial_partituras.json
 ajustes_wynik.json
 progreso_sesiones.json
+analytics_events.json
 temp_guia.wav
 *.wav
 .cache/
 data/
-# Archivos de asistentes de desarrollo
+# Archivos de asistentes de desarrollo y diagnóstico
 .aider*
+DIAGNOSTICO_IMPLEMENTACION_ANALYTICS.md
+SESSION_STATE.md

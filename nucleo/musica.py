@@ -380,6 +380,13 @@ class Evento:
     def es_acorde(self) -> bool:
         return len(self.notas) > 1
 
+    @property
+    def es_octava_simultanea(self) -> bool:
+        """True si el acorde solo contiene octavas de una misma clase de altura."""
+        if not self.es_acorde:
+            return False
+        return len({round(n.sonora.midi) % 12 for n in self.notas}) == 1
+
 
 @dataclass(frozen=True)
 class CambioTempo:
@@ -551,6 +558,13 @@ class Ataque:
     @property
     def es_acorde(self) -> bool:
         return len(self.notas) > 1
+
+    @property
+    def es_octava_simultanea(self) -> bool:
+        """True si el acorde solo contiene octavas de una misma clase de altura."""
+        if not self.es_acorde:
+            return False
+        return len({round(n.sonora.midi) % 12 for n in self.notas}) == 1
 
 
 @dataclass(frozen=True)

@@ -16,6 +16,8 @@ ARCHIVO_AJUSTES = "ajustes_wynik.json"
 TOLERANCIAS_TEMPORALES_MS = (100, 150, 200, 250)
 FACTOR_TEMPO_MIN, FACTOR_TEMPO_MAX = 0.5, 1.5
 LA4_MIN, LA4_MAX = 430.0, 450.0
+SENSIBILIDAD_MIN, SENSIBILIDAD_MAX = 0, 100
+SENSIBILIDAD_POR_DEFECTO = 50
 
 
 @dataclass
@@ -33,6 +35,9 @@ class AjustesPractica:
     volumen_guia: float = 0.8
     vista_simple: bool = False
     escala_fuente: float = 1.0
+    evaluar_acordes: bool = False
+    sensibilidad_manual: bool = False
+    sensibilidad_microfono: int = SENSIBILIDAD_POR_DEFECTO
 
     def corregidos(self) -> "AjustesPractica":
         if self.instrumento not in PERFILES or PERFILES[self.instrumento].experimental:
@@ -55,7 +60,24 @@ class AjustesPractica:
         self.calibrar_al_empezar = bool(self.calibrar_al_empezar)
         self.vista_simple = bool(self.vista_simple)
         self.escala_fuente = round(float(min(max(float(self.escala_fuente), 0.8), 1.6)), 2)
+        self.evaluar_acordes = bool(self.evaluar_acordes)
+        self.sensibilidad_manual = bool(self.sensibilidad_manual)
+        self.sensibilidad_microfono = int(min(max(int(self.sensibilidad_microfono), SENSIBILIDAD_MIN),
+                                              SENSIBILIDAD_MAX))
         return self
+
+
+def perfil_ruido_manual(sensibilidad: int):
+    """Construye un `PerfilDeRuido` fijo a partir de la sensibilidad manual (0..100).
+
+    0 % = menos sensible (-25 dBFS), 50 % = estándar (-50 dBFS), 100 % = más sensible (-75 dBFS).
+    """
+    from audio.senal import PerfilDeRuido
+
+    s = int(min(max(int(sensibilidad), SENSIBILIDAD_MIN), SENSIBILIDAD_MAX))
+    umbral_minimo = -25.0 - (s / 100.0) * 50.0
+    umbral_silencio = umbral_minimo - 12.0
+    return PerfilDeRuido.por_defecto(umbral_silencio, umbral_minimo)
 
 
 def cargar_ajustes() -> AjustesPractica:

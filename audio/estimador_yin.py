@@ -32,12 +32,11 @@ import numpy as np
 # y d'(τ) debe superar APERIODICIDAD_MINIMA_SUBARMONICO (una señal limpia y periódica tiene
 # d'(τ) ≈ d'(2τ) ≈ 0 y no debe cambiar de octava).
 FACTOR_SUBARMONICO = 0.5
-APERIODICIDAD_MINIMA_SUBARMONICO = 0.005
-# La comprobación solo se aplica si el candidato está por debajo de esta frecuencia: las
-# fundamentales débiles son un problema de los graves, y con periodos muy cortos (pocas
-# muestras) la interpolación parabólica subestima la profundidad del mínimo y la
-# comprobación bajaría una octava notas agudas correctas.
-FRECUENCIA_MAXIMA_SUBARMONICO_HZ = 1000.0
+APERIODICIDAD_MINIMA_SUBARMONICO = 0.02
+# La comprobación se extiende hasta 2 kHz para recuperar fundamentales cuando un armónico
+# alto (p. ej. el 5.º armónico de Si3 ≈ Re#6) domina el ataque sin romper notas agudas reales,
+# ya que en notas agudas reales d'(τ) ya es muy bajo y d'(kτ) no cae por debajo de la mitad.
+FRECUENCIA_MAXIMA_SUBARMONICO_HZ = 2000.0
 
 
 def _potencia_de_2(n: int) -> int:
@@ -200,7 +199,7 @@ class EstimadorYin:
         return self._comprobar_subarmonicos(d, *self._interpolar(d, tau))
 
     def _comprobar_subarmonicos(self, d: np.ndarray, tau: float, valor: float):
-        """Prefiere 2τ o 3τ si su mínimo (interpolado) es claramente menor que el de τ.
+        """Prefiere 2τ..5τ si su mínimo (interpolado) es claramente menor que el de τ.
 
         Se comparan mínimos interpolados, no valores en desplazamientos enteros: con un
         periodo no entero (p. ej. 100,5 muestras) d'(100) y d'(101) son altos, mientras que
@@ -209,7 +208,7 @@ class EstimadorYin:
                 or self.frecuencia_muestreo / tau > FRECUENCIA_MAXIMA_SUBARMONICO_HZ):
             return tau, valor
         mejor = (tau, valor)
-        for multiplo in (2, 3):
+        for multiplo in (2, 3, 4, 5):
             centro = int(round(multiplo * tau))
             if centro + 2 >= self.tau_max:
                 break

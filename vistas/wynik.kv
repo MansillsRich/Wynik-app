@@ -703,7 +703,7 @@ ScreenManager:
                             PartituraSimpleWidget:
                                 id: partitura_simple_widget
                                 size_hint_y: None
-                                height: dp(140)
+                                height: dp(176)
                                 notas: app.notas_partitura
                                 estados: app.resultados_notas
                                 indice: app.indice_actual
@@ -889,9 +889,38 @@ ScreenManager:
                                 texto: "Cambiar micrófono"
                                 on_release: app.siguiente_dispositivo()
                         TarjetaAjuste:
+                            icono: "tune-vertical"
+                            titulo: "Sensibilidad del micrófono"
+                            ayuda: app.texto_sensibilidad if app.sensibilidad_manual else "Bloqueado: se usa la función de ruido base."
+                            BoxLayout:
+                                size_hint_y: None
+                                height: max(dp(40), lbl_sensibilidad_manual.height)
+                                spacing: dp(10)
+                                CheckBox:
+                                    active: app.sensibilidad_manual
+                                    size_hint: None, None
+                                    size: dp(36), dp(36)
+                                    pos_hint: {"center_y": .5}
+                                    color: T.PRIMARIO
+                                    on_active: app.cambiar_sensibilidad_manual(self.active)
+                                Etiqueta:
+                                    id: lbl_sensibilidad_manual
+                                    text: "Usar sensibilidad manual (desactiva el ruido base)"
+                                    font_size: sp(T.T_SECUNDARIO + 1)
+                                    pos_hint: {"center_y": .5}
+                            BotonAjustado:
+                                variante: "tonal"
+                                icono: "tune-vertical"
+                                texto: "Ajustar sensibilidad"
+                                disabled: not app.sensibilidad_manual
+                                opacity: 1.0 if app.sensibilidad_manual else 0.45
+                                on_release: app.abrir_ajuste_sensibilidad()
+                        TarjetaAjuste:
                             icono: "waveform"
                             titulo: "Ruido de fondo"
-                            ayuda: app.texto_calibracion
+                            ayuda: "Desactivado: se usa la sensibilidad manual." if app.sensibilidad_manual else app.texto_calibracion
+                            disabled: app.sensibilidad_manual
+                            opacity: 0.45 if app.sensibilidad_manual else 1.0
                             BotonAjustado:
                                 variante: "tonal"
                                 icono: "play-circle-outline"
@@ -984,6 +1013,20 @@ ScreenManager:
                                     texto: "4 pulsos"
                                     activa: app.pulsos_cuenta == 4
                                     on_release: app.cambiar_pulsos(4)
+                            Rotulo:
+                                text: "Evaluación de acordes"
+                            GrupoOpciones:
+                                ancho_minimo: dp(160)
+                                Opcion:
+                                    texto: "Solo melodía"
+                                    detalle: "Nota más alta"
+                                    activa: not app.evaluar_acordes
+                                    on_release: app.cambiar_evaluar_acordes(False)
+                                Opcion:
+                                    texto: "Acorde completo"
+                                    detalle: "Todas las notas"
+                                    activa: app.evaluar_acordes
+                                    on_release: app.cambiar_evaluar_acordes(True)
                         TarjetaAjuste:
                             icono: "volume-high"
                             titulo: "Volumen de la referencia"

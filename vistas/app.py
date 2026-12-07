@@ -101,8 +101,12 @@ class WynikApp(MDApp):
     factor_tempo = NumericProperty(1.0)
     tolerancia_ms = NumericProperty(150)
     seguir_de_largo = BooleanProperty(True)          # True: seguir el tempo; False: esperar
+    evaluar_acordes = BooleanProperty(False)         # False: solo melodía; True: acorde completo
     notacion_solfeo = BooleanProperty(False)
     calibrar_al_iniciar = BooleanProperty(True)
+    sensibilidad_manual = BooleanProperty(False)
+    sensibilidad_microfono = NumericProperty(50)
+    texto_sensibilidad = StringProperty("Sensibilidad: 50 % (-50 dBFS)")
     pulsos_cuenta = NumericProperty(3)
     bpm = NumericProperty(120)                       # tempo de listas sin tiempos propios
     texto_dispositivo = StringProperty("Micrófono predeterminado del sistema")
@@ -230,6 +234,10 @@ class WynikApp(MDApp):
         self._evento_actualizar_progreso = None
         self._evento_calibracion = None
         self._motor_calibracion = None
+        self._evento_sensibilidad = None
+        self._motor_sensibilidad = None
+        self._cola_sensibilidad = None
+        self._sincronizando_sensibilidad = False
         self._posicion_anterior = None
         self._guia_detenida_en = None   # instante en que se detuvo la guía (guarda de la cola)
         self._evento_espera_guia = None
@@ -416,8 +424,12 @@ class WynikApp(MDApp):
         self.seguir_de_largo = ajustes.modo == "seguir_tempo"
         self.factor_tempo = ajustes.factor_tempo
         self.tolerancia_ms = ajustes.tolerancia_ms
+        self.evaluar_acordes = getattr(ajustes, "evaluar_acordes", False)
         self.notacion_solfeo = ajustes.notacion_solfeo
         self.calibrar_al_iniciar = ajustes.calibrar_al_empezar
+        self.sensibilidad_manual = getattr(ajustes, "sensibilidad_manual", False)
+        self.sensibilidad_microfono = int(getattr(ajustes, "sensibilidad_microfono", 50))
+        self._actualizar_texto_sensibilidad()
         self.pulsos_cuenta = ajustes.pulsos_cuenta
         self.dispositivo_entrada = ajustes.dispositivo
         self.volumen_audio = ajustes.volumen_guia
@@ -453,7 +465,10 @@ class WynikApp(MDApp):
             pulsos_cuenta=int(self.pulsos_cuenta), dispositivo=self.dispositivo_entrada,
             volumen_guia=float(self.volumen_audio),
             vista_simple=bool(self.usar_vista_simple),
-            escala_fuente=float(self.escala_fuente)))
+            escala_fuente=float(self.escala_fuente),
+            evaluar_acordes=bool(self.evaluar_acordes),
+            sensibilidad_manual=bool(self.sensibilidad_manual),
+            sensibilidad_microfono=int(self.sensibilidad_microfono)))
 
     def _perfil(self):
         from nucleo.instrumentos import PERFILES, perfil_de_guitarra
@@ -549,6 +564,30 @@ class WynikApp(MDApp):
         self.calibrar_al_iniciar = bool(al_empezar)
         self._ajuste_cambiado()
 
+    def _actualizar_texto_sensibilidad(self):
+        from servicios.ajustes_service import perfil_ruido_manual
+        umbral = perfil_ruido_manual(int(self.sensibilidad_microfono)).umbral_minimo_dbfs
+        self.texto_sensibilidad = f"Sensibilidad: {int(self.sensibilidad_microfono)} % ({umbral:.0f} dBFS)"
+
+    def cambiar_sensibilidad_manual(self, activar: bool):
+        self.sensibilidad_manual = bool(activar)
+        self._guardar_ajustes()
+
+    def ajustar_sensibilidad_microfono(self, valor):
+        from servicios.ajustes_service import SENSIBILIDAD_MAX, SENSIBILIDAD_MIN, perfil_ruido_manual
+        try:
+            numero = int(round(float(valor)))
+        except (TypeError, ValueError):
+            return
+        numero = max(SENSIBILIDAD_MIN, min(SENSIBILIDAD_MAX, numero))
+        if numero != int(self.sensibilidad_microfono):
+            self.sensibilidad_microfono = numero
+        self._actualizar_texto_sensibilidad()
+        self._guardar_ajustes()
+        motor = getattr(self, "_motor_sensibilidad", None)
+        if motor is not None:
+            motor.analizador.configurar_ruido(perfil_ruido_manual(numero))
+
     def cambiar_vista_simple(self, simple: bool):
         """Alterna entre la vista estándar de pentagrama y la vista simplificada."""
         self.usar_vista_simple = bool(simple)
@@ -609,6 +648,9 @@ class WynikApp(MDApp):
         return CapturaSounddevice(dispositivo=self.dispositivo_entrada, reloj=self.reloj)
 
     def calibrar_ahora(self):
+        if self.sensibilidad_manual:
+            self._mensaje("Desactiva la sensibilidad manual para medir el ruido de fondo.")
+            return
         if not self._asegurar_permiso_microfono(al_conceder=self.calibrar_ahora):
             return
         from audio.captura import MicrofonoNoDisponibleError
@@ -650,6 +692,157 @@ class WynikApp(MDApp):
         if self._motor_calibracion is not None:
             self._motor_calibracion.detener()
             self._motor_calibracion = None
+
+    def _cerrar_prueba_sensibilidad(self):
+        if self._evento_sensibilidad is not None:
+            self._evento_sensibilidad.cancel()
+            self._evento_sensibilidad = None
+        if self._motor_sensibilidad is not None:
+            self._motor_sensibilidad.detener()
+            self._motor_sensibilidad = None
+        self._cola_sensibilidad = None
+
+    def abrir_ajuste_sensibilidad(self):
+        """Abre la ventana para ajustar sensibilidad (slider + campo numérico + prueba en vivo)."""
+        if not self.sensibilidad_manual:
+            self._mensaje("Activa primero la casilla de sensibilidad manual.")
+            return
+        if not self._asegurar_permiso_microfono(al_conceder=self.abrir_ajuste_sensibilidad):
+            return
+        if self.controlador is not None and self.controlador.escuchando:
+            self._mensaje("Detén la práctica para ajustar la sensibilidad.")
+            return
+        if not self._guia_en_silencio(self.abrir_ajuste_sensibilidad):
+            return
+        import queue
+        from audio.captura import MicrofonoNoDisponibleError
+        from audio.escucha import MotorDeEscucha
+        from servicios.ajustes_service import perfil_ruido_manual
+
+        self._cerrar_prueba_sensibilidad()
+        cola = queue.SimpleQueue()
+        motor = MotorDeEscucha(
+            self._perfil(), self.la4, perfil_ruido_manual(int(self.sensibilidad_microfono)),
+            captura=self._crear_captura(), al_evento=cola.put,
+            usar_hilo=self.usar_hilo_analisis,
+        )
+        try:
+            motor.iniciar()
+        except MicrofonoNoDisponibleError as error:
+            self._mensaje(str(error))
+            return
+        self._motor_sensibilidad = motor
+        self._cola_sensibilidad = cola
+
+        from kivy.metrics import dp, sp
+        from kivy.uix.boxlayout import BoxLayout
+        from kivy.uix.slider import Slider
+        from kivy.uix.textinput import TextInput
+        from .componentes import Etiqueta, Superficie
+
+        contenido = BoxLayout(orientation="vertical", spacing=dp(12), size_hint_y=None)
+        contenido.bind(minimum_height=contenido.setter("height"))
+
+        tarjeta_vivo = Superficie(
+            orientation="vertical", padding=[dp(14), dp(12)], spacing=dp(4),
+            size_hint_y=None, height=dp(82), fondo=tema.PRIMARIO_SUAVE, radio=dp(14),
+        )
+        lbl_nota = Etiqueta(
+            text="Toca una nota para probar…", font_size=sp(tema.T_TITULO + 2),
+            bold=True, color=tema.PRIMARIO_OSCURO,
+        )
+        lbl_detalle = Etiqueta(
+            text=self.texto_sensibilidad,
+            font_size=sp(tema.T_SECUNDARIO),
+            color=tema.TINTA_SUAVE,
+        )
+        tarjeta_vivo.add_widget(lbl_nota)
+        tarjeta_vivo.add_widget(lbl_detalle)
+        contenido.add_widget(tarjeta_vivo)
+
+        fila_controles = BoxLayout(spacing=dp(12), size_hint_y=None, height=dp(44))
+        slider = Slider(
+            min=0, max=100, step=1, value=int(self.sensibilidad_microfono),
+            size_hint_x=0.72, cursor_size=(dp(22), dp(22)),
+        )
+        campo = TextInput(
+            text=str(int(self.sensibilidad_microfono)),
+            input_filter="int", multiline=False, halign="center",
+            font_size=sp(tema.T_CUERPO + 2), size_hint_x=0.28,
+            padding=[dp(8), dp(10), dp(8), dp(10)],
+        )
+
+        def al_slider(_inst, val):
+            if self._sincronizando_sensibilidad:
+                return
+            self._sincronizando_sensibilidad = True
+            try:
+                entero = int(round(val))
+                campo.text = str(entero)
+                self.ajustar_sensibilidad_microfono(entero)
+                lbl_detalle.text = self.texto_sensibilidad
+            finally:
+                self._sincronizando_sensibilidad = False
+
+        def al_campo(_inst, texto):
+            if self._sincronizando_sensibilidad or not texto:
+                return
+            self._sincronizando_sensibilidad = True
+            try:
+                self.ajustar_sensibilidad_microfono(texto)
+                slider.value = int(self.sensibilidad_microfono)
+                if campo.text != str(int(self.sensibilidad_microfono)):
+                    campo.text = str(int(self.sensibilidad_microfono))
+                lbl_detalle.text = self.texto_sensibilidad
+            finally:
+                self._sincronizando_sensibilidad = False
+
+        slider.bind(value=al_slider)
+        campo.bind(text=al_campo)
+        fila_controles.add_widget(slider)
+        fila_controles.add_widget(campo)
+        contenido.add_widget(fila_controles)
+        contenido.add_widget(
+            Etiqueta(
+                text="0 %: solo notas fuertes · 100 %: notas muy suaves",
+                font_size=sp(tema.T_SECUNDARIO),
+                color=tema.TINTA_SUAVE,
+            )
+        )
+
+        def actualizar_vivo(_dt):
+            if self._cola_sensibilidad is None:
+                return False
+            from nucleo.eventos import TipoEvento
+            from servicios.notacion_service import nombre_para_mostrar
+            ultimo = None
+            while not self._cola_sensibilidad.empty():
+                ultimo = self._cola_sensibilidad.get()
+            if ultimo is None:
+                return True
+            if ultimo.tipo is TipoEvento.FIN:
+                lbl_nota.text = "En silencio (toca una nota…)"
+                lbl_nota.color = tema.TINTA_SUAVE
+            elif ultimo.tipo is TipoEvento.SENAL_DEBIL:
+                lbl_nota.text = f"Señal débil ({ultimo.nivel_dbfs:.0f} dBFS): por debajo del umbral"
+                lbl_nota.color = tema.DESAFINADO
+            elif ultimo.nombre:
+                nombre = nombre_para_mostrar(ultimo.nombre, self.notacion_solfeo)
+                lbl_nota.text = f"Nota detectada: {nombre} ({ultimo.nivel_dbfs:.0f} dBFS)"
+                lbl_nota.color = tema.CORRECTO if ultimo.tipo is TipoEvento.NOTA else tema.DESAFINADO
+            elif ultimo.tipo in (TipoEvento.BAJA_CONFIANZA, TipoEvento.INESTABLE):
+                lbl_nota.text = f"Sonido sin nota clara ({ultimo.nivel_dbfs:.0f} dBFS)"
+                lbl_nota.color = tema.TINTA_SUAVE
+            return True
+
+        self._evento_sensibilidad = Clock.schedule_interval(actualizar_vivo, 0.08)
+        self._dialogo(
+            "Ajustar sensibilidad",
+            icono="tune-vertical",
+            contenido=contenido,
+            botones=(("Listo", "primario", None),),
+            al_cerrar=self._cerrar_prueba_sensibilidad,
+        )
 
     @staticmethod
     def _describir_ruido(ruido) -> str:
@@ -728,13 +921,13 @@ class WynikApp(MDApp):
         acordes = sum(1 for a in linea if a.es_acorde)
         resumen = f"{len(linea)} notas · {compases} compases · ♩ = {self.tempo_partitura:.0f} · parte «{parte.nombre}»"
         if acordes:
-            resumen += f" · {acordes} acordes (solo referencia, no se evalúan)"
+            resumen += f" · {acordes} acordes"
         self.resumen_partitura = resumen
         self.avisos_partitura = "\n".join(partitura.avisos)
         datos = [("music-note-outline", f"{len(linea)} notas"), ("view-week-outline", f"{compases} compases"),
                  ("metronome", f"♩ = {self.tempo_partitura:.0f}"), ("account-music-outline", parte.nombre or "Parte 1")]
         if acordes:
-            datos.append(("circle-outline", f"{acordes} acordes · solo referencia"))
+            datos.append(("music-note-outline", f"{acordes} acordes"))
         self._datos_partitura = datos
         self._mostrar_datos_partitura()
         from nucleo.musica import OrigenTransposicion
@@ -1145,7 +1338,16 @@ class WynikApp(MDApp):
             bpm_por_defecto=float(self.bpm), calibrar=bool(self.calibrar_al_iniciar),
             pulsos_cuenta=int(self.pulsos_cuenta),
             segundos_por_pulso=min(max(60.0 / max(tempo, 1.0), 0.3), 1.2),
-            dispositivo=self.dispositivo_entrada)
+            dispositivo=self.dispositivo_entrada,
+            evaluar_acordes=bool(self.evaluar_acordes),
+            sensibilidad_manual=bool(self.sensibilidad_manual),
+            sensibilidad_microfono=int(self.sensibilidad_microfono))
+
+    def cambiar_evaluar_acordes(self, activar: bool):
+        self.evaluar_acordes = bool(activar)
+        self._guardar_ajustes()
+        if self.notas_partitura:
+            self._mostrar_nota(self.indice_actual)
 
     def iniciar_escucha(self):
         """Empieza a escuchar: detiene la guía, abre el micrófono y arranca la secuencia."""
@@ -1336,7 +1538,7 @@ class WynikApp(MDApp):
         neutro = resultado.estado in (EstadoNota.PENDIENTE, EstadoNota.SIN_EVALUAR)
         booleanos[indice] = None if neutro else resultado.es_acierto
         self.estado_notas = booleanos
-        esperada = self._nombre_nota(indice)
+        esperada = self._texto_esperada_nota(indice)
         estado = resultado.estado
         if estado is EstadoNota.CORRECTA:
             texto, icono, color = f"✓ {esperada}: correcta", "check-circle", COLOR_CORRECTO
@@ -1345,7 +1547,18 @@ class WynikApp(MDApp):
             texto = f"≈ {esperada}: correcta pero desafinada ({resultado.cents:+.0f} cents)"
             icono, color, clave = "check-circle-outline", COLOR_DESAFINADO, "desafinada"
         elif estado in (EstadoNota.NOTA_INCORRECTA, EstadoNota.OCTAVA_INCORRECTA):
-            tocada = nombre_para_mostrar(resultado.evento.nombre, self.notacion_solfeo) if resultado.evento else "?"
+            nota_actual = self.notas_partitura[indice]
+            alturas_esp = nota_actual.get("alturas_midi") or ()
+            es_poli = (self.evaluar_acordes and nota_actual.get("es_acorde")
+                       and len({round(m) % 12 for m in alturas_esp}) > 1)
+            if resultado.evento and resultado.evento.alturas_detectadas and es_poli:
+                from nucleo.musica import Altura
+                tocada = " ".join(
+                    nombre_para_mostrar(Altura.desde_midi(m).nombre, self.notacion_solfeo)
+                    for m in resultado.evento.alturas_detectadas
+                )
+            else:
+                tocada = nombre_para_mostrar(resultado.evento.nombre, self.notacion_solfeo) if resultado.evento else "?"
             motivo = "octava incorrecta" if estado is EstadoNota.OCTAVA_INCORRECTA else "nota equivocada"
             texto, icono, color = f"✗ {motivo}: tocaste {tocada}, se esperaba {esperada}", "close-circle", COLOR_ERROR
             clave = "error"
@@ -1524,6 +1737,17 @@ class WynikApp(MDApp):
             nombre = self.notas_partitura[indice]["nombre"]
         return nombre_para_mostrar(nombre, self.notacion_solfeo)
 
+    def _texto_esperada_nota(self, indice: int) -> str:
+        """Devuelve todas las notas para acordes polifónicos (si se evalúan) o la principal."""
+        if not 0 <= indice < len(self.notas_partitura):
+            return ""
+        nota = self.notas_partitura[indice]
+        alturas = nota.get("alturas_midi") or ()
+        if (self.evaluar_acordes and nota.get("es_acorde")
+                and len({round(m) % 12 for m in alturas}) > 1 and nota.get("nombres")):
+            return " ".join(self._nombre_nota(indice, n) for n in nota["nombres"])
+        return self._nombre_nota(indice)
+
     def _mostrar_nota(self, indice: int):
         if not self.notas_partitura or indice >= len(self.notas_partitura):
             self.nota_esperada = None
@@ -1534,14 +1758,20 @@ class WynikApp(MDApp):
             return
         nota = self.notas_partitura[indice]
         self.nota_esperada = nota["nombre"]
-        self.texto_esperada = self._nombre_nota(indice)
+        self.texto_esperada = self._texto_esperada_nota(indice)
         detalle = []
         escrita = nota.get("nombre_escrito")
         if escrita and escrita != nota["nombre"]:
             detalle.append(f"Suena {self._nombre_nota(indice)}; se escribe {self._nombre_nota(indice, escrita)}")
         if nota.get("es_acorde"):
             nombres = " ".join(self._nombre_nota(indice, n) for n in nota.get("nombres", []))
-            detalle.append(f"Acorde {nombres}: solo referencia, no se evalúa")
+            alturas = nota.get("alturas_midi") or ()
+            if len({round(m) % 12 for m in alturas}) == 1:
+                detalle.append(f"Octava {nombres}: se evalúa la nota más alta ({self._nombre_nota(indice)})")
+            elif self.evaluar_acordes:
+                detalle.append(f"Acorde: {nombres}")
+            else:
+                detalle.append(f"Acorde {nombres}: se evalúa la melodía ({self._nombre_nota(indice)})")
         self.texto_esperada_detalle = "\n".join(detalle)
         self._actualizar_guia(nota)
         self._actualizar_progreso_texto()
@@ -1572,12 +1802,13 @@ class WynikApp(MDApp):
                                     "traste_base": diagrama.traste_base,
                                     "cejillas": [(c.traste, c.cuerda_desde, c.cuerda_hasta, c.dedo)
                                                  for c in diagrama.cejillas]}
+                sufijo = " (acorde completo)" if self.evaluar_acordes else " (se evalúa la melodía)"
                 if diagrama.cejillas:
-                    texto = f"{diagrama.nombre}: dedo 1 en cejilla (solo referencia)."
+                    texto = f"{diagrama.nombre}: dedo 1 en cejilla{sufijo}."
                 elif diagrama.validado:
-                    texto = f"{diagrama.nombre}: forma y digitación habituales (solo referencia)."
+                    texto = f"{diagrama.nombre}: forma y digitación habituales{sufijo}."
                 else:
-                    texto = "Posiciones calculadas, sin digitación verificada (solo referencia)."
+                    texto = f"Posiciones calculadas, sin digitación verificada{sufijo}."
                 self.texto_guia = texto
                 return
             posicion = digitacion.posicion_sugerida(principal, afinacion, anterior=self._posicion_anterior)

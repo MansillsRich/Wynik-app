@@ -24,7 +24,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Optional
+from typing import Optional, Tuple
 
 from .musica import LA4_HZ, Altura, ErrorAltura, frecuencia_a_midi, midi_mas_cercano
 
@@ -66,6 +66,7 @@ class EventoInterpretacion:
     t_confirmacion: Optional[float] = None
     repeticion: bool = False
     sesion: int = 0
+    alturas_detectadas: Tuple[int, ...] = ()
 
     @property
     def midi(self) -> Optional[float]:

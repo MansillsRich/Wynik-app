@@ -56,6 +56,9 @@ class OpcionesPractica:
     pulsos_cuenta: int = 3
     segundos_por_pulso: float = 0.5
     dispositivo: object = None
+    evaluar_acordes: bool = False
+    sensibilidad_manual: bool = False
+    sensibilidad_microfono: int = 50
 
 
 @dataclass
@@ -126,16 +129,22 @@ class ControladorPractica:
         self.sesion = SesionDePractica(
             self.esperadas,
             ConfiguracionSesion(modo=self.opciones.modo, tolerancia_s=self.opciones.tolerancia_s,
-                                la4=self.opciones.la4),
+                                la4=self.opciones.la4,
+                                evaluar_acordes=self.opciones.evaluar_acordes),
             sesion=self._numero_sesion)
         self._indice_mostrado = 0
         self._vaciar_eventos()
-        motor = MotorDeEscucha(self.opciones.perfil, self.opciones.la4, self.ruido,
+        if self.opciones.sensibilidad_manual:
+            from .ajustes_service import perfil_ruido_manual
+            ruido_inicial = perfil_ruido_manual(self.opciones.sensibilidad_microfono)
+        else:
+            ruido_inicial = self.ruido
+        motor = MotorDeEscucha(self.opciones.perfil, self.opciones.la4, ruido_inicial,
                                captura=self.fabrica_captura(), al_evento=self.encolar_evento,
                                sesion=self._numero_sesion, usar_hilo=self.usar_hilo)
         motor.iniciar()  # puede lanzar MicrofonoNoDisponibleError
         self.motor = motor
-        if self.opciones.calibrar and self.ruido is None:
+        if not self.opciones.sensibilidad_manual and self.opciones.calibrar and self.ruido is None:
             motor.calibrar(DURACION_CALIBRACION_S)
             self.estado = CALIBRANDO
         else:

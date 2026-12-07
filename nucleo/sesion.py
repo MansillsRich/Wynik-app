@@ -135,6 +135,18 @@ class NotaEsperada:
     def es_acorde(self) -> bool:
         return len(self.alturas_midi) > 1
 
+    @property
+    def es_octava_simultanea(self) -> bool:
+        """True si el acorde solo contiene octavas de una misma clase de altura."""
+        if not self.es_acorde:
+            return False
+        return len({round(m) % 12 for m in self.alturas_midi}) == 1
+
+    @property
+    def es_acorde_polifonico(self) -> bool:
+        """True si el acorde tiene al menos dos clases de altura distintas."""
+        return self.es_acorde and not self.es_octava_simultanea
+
 
 @dataclass
 class ResultadoNota:
@@ -171,6 +183,7 @@ class ConfiguracionSesion:
     confianza_min_error: float = 0.90   # por debajo, un evento dudoso no acusa de nota equivocada
     refractario_acorde_s: float = 0.30  # tras avanzar un acorde (esperar), se ignora lo que siga
     la4: float = LA4_HZ
+    evaluar_acordes: bool = False       # False: evalúa solo la melodía (nota más alta) con YIN
 
 
 @dataclass(frozen=True)
@@ -202,7 +215,7 @@ class SesionDePractica:
         self.eventos_de_acorde: List[EventoInterpretacion] = []
         self._ignorar_hasta = float("-inf")
         # La ventana inicial ampliada y la alineación se aplican a la primera nota que se evalúa.
-        self._primera = next((n.indice for n in self.notas if not n.es_acorde), 0)
+        self._primera = 0
 
     # ------------------------------------------------------------------------------------
     @property
@@ -278,6 +291,40 @@ class SesionDePractica:
     def _comparar(self, evento: EventoInterpretacion, indice: int) -> ResultadoAltura:
         return comparar_frecuencia(evento.frecuencia_hz, self.notas[indice].midi, self.config.la4)
 
+    def _es_acorde_evaluable(self, indice: int) -> bool:
+        return self.config.evaluar_acordes and self.notas[indice].es_acorde_polifonico
+
+    def _evaluar_acorde_polifonico(
+        self, evento: EventoInterpretacion, indice: int, con_desfase: bool = False
+    ) -> Optional[Cambio]:
+        """Evalúa un acorde polifónico comparando sus notas esperadas con `alturas_detectadas`."""
+        resultado = self.resultados[indice]
+        if evento.tipo is TipoEvento.SENAL_DEBIL:
+            resultado.diagnosticos.append(evento.tipo)
+            return None
+
+        detectadas = set(evento.alturas_detectadas)
+        if evento.tipo is TipoEvento.NOTA and evento.midi_entero is not None:
+            detectadas.add(evento.midi_entero)
+        if not detectadas:
+            resultado.diagnosticos.append(evento.tipo)
+            return None
+
+        esperadas = {round(m) for m in self.notas[indice].alturas_midi}
+        acierto = esperadas.issubset(detectadas) and len(detectadas - esperadas) <= 1
+        resultado.evento = evento
+        if con_desfase:
+            resultado.desfase_s = evento.t - self.inicio_esperado(indice)
+
+        if acierto:
+            resultado.estado = EstadoNota.CORRECTA
+            resultado.definitivo = True
+            return Cambio(indice, resultado)
+
+        resultado.intentos_fallidos += 1
+        resultado.estado = EstadoNota.NOTA_INCORRECTA
+        return Cambio(indice, resultado)
+
     def _con_dudas(self, evento: EventoInterpretacion) -> bool:
         return evento.tipo is TipoEvento.NOTA and evento.confianza < self.config.confianza_min_error
 
@@ -285,10 +332,12 @@ class SesionDePractica:
         candidatas = self._candidatas(evento.t)
         if candidatas:
             cercana = min(candidatas, key=lambda i: abs(evento.t - self.inicio_esperado(i)))
-            if self.notas[cercana].es_acorde:
-                self.eventos_de_acorde.append(evento)  # el rasgueo no puntúa a las notas vecinas
-                return []
-            candidatas = [i for i in candidatas if not self.notas[i].es_acorde]
+            if self._es_acorde_evaluable(cercana):
+                cambio = self._evaluar_acorde_polifonico(evento, cercana, con_desfase=True)
+                if cambio is not None and cambio.resultado.es_acierto:
+                    self._alinear(cercana, evento)
+                return [] if cambio is None else [cambio]
+            candidatas = [i for i in candidatas if not self._es_acorde_evaluable(i)]
         if not candidatas:
             if evento.tipo is TipoEvento.NOTA:
                 self.eventos_fuera_de_ventana.append(evento)
@@ -370,9 +419,7 @@ class SesionDePractica:
 
     def _cerrar(self, indice: int) -> Cambio:
         resultado = self.resultados[indice]
-        if self.notas[indice].es_acorde:
-            resultado.estado = EstadoNota.SIN_EVALUAR
-        elif resultado.estado is EstadoNota.PENDIENTE:
+        if resultado.estado is EstadoNota.PENDIENTE:
             resultado.estado = EstadoNota.OMITIDA
             for tipo, estado in _DIAGNOSTICOS:
                 if tipo in resultado.diagnosticos:
@@ -389,15 +436,14 @@ class SesionDePractica:
             return []  # lo que sigue al rasgueo de un acorde ya avanzado
         indice = self.indice_actual
         resultado = self.resultados[indice]
-        if self.notas[indice].es_acorde:
-            if evento.tipo is TipoEvento.SENAL_DEBIL:
-                resultado.diagnosticos.append(evento.tipo)
+        if self._es_acorde_evaluable(indice):
+            cambio = self._evaluar_acorde_polifonico(evento, indice)
+            if cambio is None:
                 return []
-            resultado.estado = EstadoNota.SIN_EVALUAR
-            resultado.definitivo = True
-            self.indice_actual += 1
-            self._ignorar_hasta = evento.t + self.config.refractario_acorde_s
-            return [Cambio(indice, resultado)]
+            if cambio.resultado.es_acierto:
+                self.indice_actual += 1
+                self._ignorar_hasta = evento.t + self.config.refractario_acorde_s
+            return [cambio]
         if evento.tipo is not TipoEvento.NOTA:
             resultado.diagnosticos.append(evento.tipo)
             return []
@@ -422,7 +468,7 @@ class SesionDePractica:
         for r in self.resultados:
             conteo[r.estado.value] += 1
         aciertos = sum(1 for r in self.resultados if r.es_acierto)
-        evaluables = sum(1 for n in self.notas if not n.es_acorde)
+        evaluables = len(self.notas)
         evaluadas = sum(1 for r in self.resultados
                         if r.estado not in (EstadoNota.PENDIENTE, EstadoNota.SIN_EVALUAR))
         cents = [abs(r.cents) for r in self.resultados if r.es_acierto and r.cents is not None]
