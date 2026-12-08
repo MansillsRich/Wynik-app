@@ -1,45 +1,57 @@
 """
-Sistema visual de Wynik: colores, tipografía, medidas y puntos de corte.
+Sistema visual de Wynik (Neo-Frutiger Aero): colores, tipografía, medidas y puntos de corte.
 
 Un único sitio para los valores que comparten `wynik.kv`, los componentes (`componentes.py`)
 y los dibujos (`widgets/`). No importa Kivy: las medidas están en dp y los tamaños de letra en
 sp, y quien los usa los convierte.
 
-Paleta: fondo claro cálido, superficies blancas, azul petróleo como color principal, grafito
-para el texto y un ámbar discreto como acento. Los colores de evaluación (acierto, desafinada,
-error, sin evaluar) van siempre acompañados de un símbolo: el color nunca es la única señal.
+Paleta Neo-Frutiger Aero: fondo cielo-hielo, tarjetas de vidrio esmerilado translúcido,
+azul petróleo, aqua luminoso y esmeralda líquida, tinta profunda y ámbar luminoso como acento.
+Los colores de evaluación (acierto, desafinada, error, sin evaluar) van siempre acompañados de
+un símbolo: el color nunca es la única señal.
 """
 
 # ------------------------------------------------------------------------------ colores (RGBA)
-FONDO = (0.957, 0.949, 0.933, 1)            # #F4F2EE, gris cálido muy suave
-SUPERFICIE = (1, 1, 1, 1)
-SUPERFICIE_2 = (0.925, 0.937, 0.933, 1)     # #ECEFEE, superficies secundarias
-BORDE = (0.855, 0.847, 0.827, 1)            # #DAD8D3
-BORDE_FUERTE = (0.70, 0.71, 0.70, 1)
+FONDO = (0.922, 0.969, 0.980, 1.0)               # #EBF7FA, fondo superior cielo-hielo
+FONDO_INFERIOR = (0.961, 0.984, 0.992, 1.0)      # #F5FBFD, fondo inferior del degradado base
+SUPERFICIE = (1.000, 1.000, 1.000, 0.82)         # #FFFFFF (82%), tarjetas de vidrio esmerilado
+SUPERFICIE_2 = (0.918, 0.961, 0.973, 0.88)       # #EAF5F8 (88%), superficies secundarias / campos
+SUPERFICIE_LIMPIA = (0.980, 0.996, 1.000, 0.96)  # #FAFEFF (96%), pentagrama y guía («Aero Limpio»)
+SUPERFICIE_CONTROL = (1.000, 1.000, 1.000, 0.78) # #FFFFFF (78%), vidrio plano de controles secundarios
 
-PRIMARIO = (0.055, 0.353, 0.384, 1)         # #0E5A62, azul petróleo
-PRIMARIO_OSCURO = (0.035, 0.255, 0.282, 1)  # #094148
-PRIMARIO_SUAVE = (0.851, 0.918, 0.914, 1)   # #D9EAE9
-SOBRE_PRIMARIO = (1, 1, 1, 1)
+BORDE = (0.796, 0.910, 0.937, 1.0)               # #CBE8EF, borde fino de tarjetas (1 dp)
+BORDE_CONTROL = (0.722, 0.839, 0.871, 1.0)       # #B8D6DE, borde limpio de botones secundarios
+BORDE_FUERTE = BORDE_CONTROL                     # alias de compatibilidad con .kv y widgets
 
-ACENTO = (0.851, 0.522, 0.192, 1)           # #D98531, ámbar
-ACENTO_SUAVE = (0.988, 0.925, 0.851, 1)     # #FCECD9
+PRIMARIO = (0.055, 0.353, 0.384, 1.0)            # #0E5A62, inicio degradado hero / acento profundo
+PRIMARIO_OSCURO = (0.035, 0.255, 0.282, 1.0)     # #094148, contraste sobre primario
+PRIMARIO_AQUA = (0.098, 0.655, 0.722, 1.0)       # #19A7B8, activos, filtros, fin degradado hero
+PRIMARIO_SUAVE = (0.843, 0.945, 0.961, 1.0)      # #D7F1F5, fondos suaves de píldoras activas
+SOBRE_PRIMARIO = (1.000, 1.000, 1.000, 1.0)      # #FFFFFF
 
-TINTA = (0.137, 0.153, 0.169, 1)            # #23272B, grafito
-TINTA_SUAVE = (0.365, 0.396, 0.427, 1)      # #5D656D
-TINTA_TENUE = (0.55, 0.57, 0.59, 1)
+ESMERALDA = (0.176, 0.745, 0.498, 1.0)           # #2DBE7F, barras líquidas, modo activo, CTA Practicar
+ESMERALDA_SUAVE = (0.855, 0.969, 0.918, 1.0)     # #DAF7EA, fondo suave esmeralda
 
-CORRECTO = (0.165, 0.525, 0.255, 1)         # #2A8641
-CORRECTO_SUAVE = (0.882, 0.945, 0.890, 1)
-DESAFINADO = (0.659, 0.443, 0.063, 1)       # #A87110
-DESAFINADO_SUAVE = (0.984, 0.937, 0.839, 1)
-ERROR = (0.769, 0.227, 0.176, 1)            # #C43A2D
-ERROR_SUAVE = (0.980, 0.894, 0.882, 1)
-NEUTRO = (0.42, 0.45, 0.48, 1)
-NEUTRO_SUAVE = (0.918, 0.922, 0.925, 1)
+ACENTO = (0.949, 0.624, 0.239, 1.0)              # #F29F3D, acento ámbar (gota del logo / avisos)
+ACENTO_SUAVE = (0.996, 0.945, 0.875, 1.0)        # #FEF1DF, fondo suave de avisos
 
-SOMBRA = (0.10, 0.12, 0.14, 0.10)
-VELO = (0.08, 0.10, 0.12, 0.45)             # fondo de los diálogos
+TINTA = (0.063, 0.196, 0.227, 1.0)               # #10323A, títulos y texto principal
+TINTA_SUAVE = (0.290, 0.420, 0.451, 1.0)         # #4A6B73, subtítulos, metadatos, fechas
+TINTA_TENUE = (0.455, 0.569, 0.600, 1.0)         # #749199, placeholders / texto inactivo
+
+CORRECTO = (0.122, 0.639, 0.357, 1.0)            # #1FA35B, nota afinada <= ±25 cents (✓)
+CORRECTO_SUAVE = (0.859, 0.965, 0.902, 1.0)      # #DBF6E6
+DESAFINADO = (0.831, 0.533, 0.090, 1.0)          # #D48817, nota desafinada ±25..50 cents (≈)
+DESAFINADO_SUAVE = (0.992, 0.945, 0.851, 1.0)    # #FDF1D9
+ERROR = (0.851, 0.243, 0.212, 1.0)               # #D93E36, nota incorrecta > 50 cents (✗)
+ERROR_SUAVE = (0.988, 0.894, 0.890, 1.0)         # #FCE4E3
+NEUTRO = (0.380, 0.494, 0.525, 1.0)              # #617E86
+NEUTRO_SUAVE = (0.894, 0.941, 0.953, 1.0)        # #E4F0F3
+
+SOMBRA = (0.055, 0.353, 0.384, 0.10)             # #0E5A62 (10%), sombra ambiental fría
+VELO = (0.039, 0.145, 0.169, 0.45)               # fondo frío translúcido de los diálogos
+BRILLO_ESPECULAR = (1.000, 1.000, 1.000, 0.24)   # #FFFFFF (24%), reflejo superior en botones gel y hero
+HALO_ACTUAL = (0.098, 0.655, 0.722, 0.32)        # #19A7B8 (32%), resplandor en la nota actual y guía
 
 # Estado visual del resultado → (color, fondo suave, icono, etiqueta breve)
 ESTADOS = {
@@ -74,11 +86,14 @@ T_NOTA = 44         # nota esperada en la práctica
 # ------------------------------------------------------------------------------ medidas (dp)
 MARGEN = 16
 HUECO = 12
-RADIO = 16
+RADIO_HERO = 24
+RADIO = 18
+RADIO_BOTON = 14
 RADIO_PEQUENO = 12
 ALTO_BARRA = 60
 ALTO_BOTON = 48
 ALTO_TOQUE = 44     # área mínima de pulsación
+ALTO_NAV_MOVIL = 64
 ANCHO_CONTENIDO = 760
 
 # Puntos de corte (dp)
@@ -86,8 +101,16 @@ ANCHO_MEDIO = 600   # desde aquí, dos columnas en listas y opciones
 ANCHO_AMPLIO = 900  # desde aquí, la práctica reparte partitura y guía en horizontal
 ALTO_BAJO = 480     # por debajo, la práctica se reparte en dos columnas (apaisado)
 
-DURACION_TRANSICION = 0.22
-DURACION_ANIMACION = 0.16
+# ------------------------------------------------------------------------------ animaciones (s)
+DURACION_TRANSICION = 0.24
+DURACION_ANIMACION = 0.18
+DURACION_PULSACION_ENTRADA = 0.08
+DURACION_PULSACION_SALIDA = 0.12
+DURACION_FILTRO = 0.18
+DURACION_ACIERTO = 0.22
+DURACION_PROGRESO = 0.55
+DURACION_LISTA = 0.20
+DURACION_FLOTACION = 3.4
 
 
 def modo_practica(ancho_dp: float, alto_dp: float) -> str:

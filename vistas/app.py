@@ -17,9 +17,12 @@ lo volvía a cargar, con lo que cada regla se aplicaba dos veces (textos y boton
 superpuestos, avisos «[Factory] Ignored class … re-declaration»).
 """
 
+import datetime
 import os
+import struct
 import threading
 import time
+import unicodedata
 
 from kivy.clock import Clock
 from kivy.core.audio import SoundLoader
@@ -72,8 +75,12 @@ from .screens import (
 from .widgets import PartituraWidget, GuiaInstrumentoWidget, PartituraSimpleWidget
 from .dialogs import abrir_selector_de_archivo
 
-KV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wynik.kv")
-KV_COMPONENTES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "componentes.kv")
+_VISTAS_DIR = os.path.dirname(os.path.abspath(__file__))
+KV_PATH = os.path.join(_VISTAS_DIR, "wynik.kv")
+KV_COMPONENTES = os.path.join(_VISTAS_DIR, "componentes.kv")
+ASSETS_DIR = os.path.join(_VISTAS_DIR, "assets")
+ICONO_APP_PATH = os.path.join(ASSETS_DIR, "wynik_isotipo.png")
+LOGO_BLANCO_PATH = os.path.join(ASSETS_DIR, "wynik_logo_blanco.png")
 # Profundidad de cada pantalla: decide el sentido de la transición (adelante / atrás).
 PROFUNDIDAD = {"menu": 0, "elegir_partitura": 1, "progreso": 1, "ajustes": 2,
                "ajustes_inicio": 2, "interprete": 3, "partitura_simple": 3}
@@ -94,6 +101,40 @@ COLOR_NEUTRO = list(tema.NEUTRO)
 COLOR_CORRECTO = list(tema.CORRECTO)
 COLOR_DESAFINADO = list(tema.DESAFINADO)
 COLOR_ERROR = list(tema.ERROR)
+
+
+def _resolver_icono_ventana(ruta: str) -> str | None:
+    """Devuelve una ruta segura para `self.icon` o `None` si el archivo no existe.
+
+    En Linux/X11, `SDL_SetWindowIcon` envía los píxeles sin comprimir en `_NET_WM_ICON` y Xlib
+    aborta con `BadLength` si el PNG supera el límite del protocolo (p. ej. 2048×2048 px).
+    Cuando supera 512×512 px, se cachea una copia de 512×512 px en el directorio temporal.
+    """
+    if not os.path.isfile(ruta):
+        return None
+    try:
+        with open(ruta, "rb") as archivo:
+            cabecera = archivo.read(24)
+    except OSError:
+        return ruta
+    if len(cabecera) == 24 and cabecera[:8] == b"\x89PNG\r\n\x1a\n":
+        ancho, alto = struct.unpack(">II", cabecera[16:24])
+        if ancho > 512 or alto > 512:
+            try:
+                import tempfile
+                from PIL import Image
+
+                destino = os.path.join(tempfile.gettempdir(), "wynik_isotipo_512.png")
+                if (
+                    not os.path.isfile(destino)
+                    or os.path.getmtime(destino) < os.path.getmtime(ruta)
+                ):
+                    with Image.open(ruta) as img:
+                        img.resize((512, 512), Image.Resampling.LANCZOS).save(destino, "PNG")
+                return destino
+            except Exception:  # noqa: BLE001
+                return None
+    return ruta
 
 
 class WynikApp(MDApp):
@@ -165,6 +206,7 @@ class WynikApp(MDApp):
     nota_detectada = StringProperty("")
     cents_detectados = ObjectProperty(None, allownone=True)
     texto_aviso = StringProperty("")                 # señal débil, ruido, fuera de tiempo…
+    nivel_practica_dbfs = NumericProperty(-60.0)     # nivel de entrada para pulso del botón Pausar
     # Inicio, biblioteca y progreso
     texto_ultima = StringProperty("")
     texto_biblioteca = StringProperty("")
@@ -173,6 +215,18 @@ class WynikApp(MDApp):
     progreso_media = NumericProperty(0)
     progreso_sesiones = NumericProperty(0)
     progreso_historial = ListProperty([])
+    ruta_isotipo = StringProperty("")
+    ruta_logo_blanco = StringProperty("")
+    microfono_disponible = BooleanProperty(False)
+    texto_pie_inicio = StringProperty("Micrófono listo · La4 = 440 Hz")
+    busqueda_partituras = StringProperty("")
+    filtro_instrumento_biblioteca = StringProperty("todas")
+    orden_biblioteca = StringProperty("recientes")
+    texto_orden_biblioteca = StringProperty("Ordenar: Recientes ▾")
+    biblioteca_filtrada_vacia = BooleanProperty(False)
+    texto_pie_biblioteca = StringProperty("0 partituras · Almacenamiento local")
+    nivel_microfono_dbfs = NumericProperty(-60.0)
+    umbral_microfono_dbfs = NumericProperty(-50.0)
 
     # Reproductor de la guía de audio
     reproduciendo_audio = BooleanProperty(False)
@@ -199,6 +253,13 @@ class WynikApp(MDApp):
         from .fuentes import registrar_fuentes
         from . import componentes  # noqa: F401 - registra los componentes en Factory
         from .widgets import ilustraciones  # noqa: F401
+        icono_ventana = _resolver_icono_ventana(ICONO_APP_PATH)
+        if icono_ventana:
+            self.icon = icono_ventana
+            self.ruta_isotipo = icono_ventana
+        else:
+            self.ruta_isotipo = ""
+        self.ruta_logo_blanco = LOGO_BLANCO_PATH if os.path.isfile(LOGO_BLANCO_PATH) else ""
         self.theme_cls.theme_style = "Light"
         self.theme_cls.primary_palette = "Teal"
         registrar_fuentes(self.theme_cls)
@@ -248,6 +309,10 @@ class WynikApp(MDApp):
         self._motor_sensibilidad = None
         self._cola_sensibilidad = None
         self._sincronizando_sensibilidad = False
+        self._evento_monitor_mic = None
+        self._captura_monitor_mic = None
+        self._cache_metadatos_partitura = {}
+        self._dropdown_orden_biblioteca = None
         self._posicion_anterior = None
         self._guia_detenida_en = None   # instante en que se detuvo la guía (guarda de la cola)
         self._evento_espera_guia = None
@@ -269,7 +334,7 @@ class WynikApp(MDApp):
         from kivy.utils import platform
         if platform == "android":
             self._solicitar_permisos_android()
-        self._refrescar_lista_partituras()
+        self._refrescar_lista_partituras(animar=False)
         self._actualizar_textos_configuracion()
         self.refrescar_inicio()
         if self.mostrar_bienvenida:
@@ -323,6 +388,7 @@ class WynikApp(MDApp):
     def on_stop(self):
         self.detener_escucha()
         self._cancelar_calibracion()
+        self.detener_monitor_microfono()
         self._guardar_ajustes(inmediato=True)
 
     def on_pause(self):
@@ -572,6 +638,7 @@ class WynikApp(MDApp):
         from servicios.ajustes_service import LA4_MAX, LA4_MIN
         self.la4 = min(max(self.la4 + delta, LA4_MIN), LA4_MAX)
         self._ajuste_cambiado()
+        self._actualizar_pie_inicio()
 
     def cambiar_afinacion(self, clave: str):
         self.afinacion_guitarra = clave
@@ -590,13 +657,26 @@ class WynikApp(MDApp):
         self.calibrar_al_iniciar = bool(al_empezar)
         self._ajuste_cambiado()
 
+    def _actualizar_umbral_microfono_ui(self):
+        if self.sensibilidad_manual:
+            from servicios.ajustes_service import perfil_ruido_manual
+            self.umbral_microfono_dbfs = float(
+                perfil_ruido_manual(int(self.sensibilidad_microfono)).umbral_minimo_dbfs
+            )
+        elif self.ruido_calibrado is not None:
+            self.umbral_microfono_dbfs = float(self.ruido_calibrado.umbral_minimo_dbfs)
+        else:
+            self.umbral_microfono_dbfs = -50.0
+
     def _actualizar_texto_sensibilidad(self):
         from servicios.ajustes_service import perfil_ruido_manual
         umbral = perfil_ruido_manual(int(self.sensibilidad_microfono)).umbral_minimo_dbfs
         self.texto_sensibilidad = f"Sensibilidad: {int(self.sensibilidad_microfono)} % ({umbral:.0f} dBFS)"
+        self._actualizar_umbral_microfono_ui()
 
     def cambiar_sensibilidad_manual(self, activar: bool):
         self.sensibilidad_manual = bool(activar)
+        self._actualizar_umbral_microfono_ui()
         self._guardar_ajustes()
 
     def ajustar_sensibilidad_microfono(self, valor):
@@ -640,7 +720,12 @@ class WynikApp(MDApp):
 
     def refrescar_dispositivo(self):
         from audio.captura import dispositivos_de_entrada
-        dispositivos = dispositivos_de_entrada()
+        try:
+            dispositivos = dispositivos_de_entrada()
+        except Exception:  # noqa: BLE001
+            dispositivos = []
+        self.microfono_disponible = bool(dispositivos)
+        self._actualizar_pie_inicio(dispositivos=dispositivos)
         if not dispositivos:
             self.texto_dispositivo = "No se encontró ningún micrófono."
             return
@@ -655,13 +740,19 @@ class WynikApp(MDApp):
 
     def siguiente_dispositivo(self):
         from audio.captura import dispositivos_de_entrada
+        tenia_monitor = self._captura_monitor_mic is not None
+        if tenia_monitor:
+            self.detener_monitor_microfono()
         indices = [None] + [d["indice"] for d in dispositivos_de_entrada()]
         posicion = indices.index(self.dispositivo_entrada) if self.dispositivo_entrada in indices else 0
         self.dispositivo_entrada = indices[(posicion + 1) % len(indices)]
         self.ruido_calibrado = None
         self.texto_calibracion = "Micrófono cambiado: vuelve a medir el ruido de fondo."
+        self._actualizar_umbral_microfono_ui()
         self.refrescar_dispositivo()
         self._ajuste_cambiado()
+        if tenia_monitor or (self.root is not None and self.root.current == "ajustes"):
+            self.iniciar_monitor_microfono()
 
     def _crear_captura(self):
         if self.fabrica_captura is not None:
@@ -672,6 +763,66 @@ class WynikApp(MDApp):
             return CapturaAndroid(reloj=self.reloj)
         from audio.captura import CapturaSounddevice
         return CapturaSounddevice(dispositivo=self.dispositivo_entrada, reloj=self.reloj)
+
+    def iniciar_monitor_microfono(self):
+        """Abre una lectura ligera de nivel `dBFS` mientras la pantalla Ajustes está visible."""
+        self._actualizar_umbral_microfono_ui()
+        if self._captura_monitor_mic is not None:
+            return
+        if self.controlador is not None and self.controlador.escuchando:
+            return
+        if self._motor_calibracion is not None or self._motor_sensibilidad is not None:
+            return
+        from kivy.utils import platform
+        if platform == "android":
+            try:
+                from android.permissions import Permission, check_permission
+                if not check_permission(Permission.RECORD_AUDIO):
+                    return
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            captura = self._crear_captura()
+            captura.cola.vaciar()
+            captura.abrir()
+        except Exception:  # noqa: BLE001 - sin micrófono físico el medidor queda en -60 dBFS
+            self.nivel_microfono_dbfs = -60.0
+            return
+        self._captura_monitor_mic = captura
+        self._evento_monitor_mic = Clock.schedule_interval(self._tick_monitor_microfono, 0.06)
+
+    def detener_monitor_microfono(self):
+        """Detiene inmediatamente la lectura `dBFS` al salir de Ajustes o al iniciar otra captura."""
+        if getattr(self, "_evento_monitor_mic", None) is not None:
+            self._evento_monitor_mic.cancel()
+            self._evento_monitor_mic = None
+        captura = getattr(self, "_captura_monitor_mic", None)
+        self._captura_monitor_mic = None
+        if captura is not None:
+            try:
+                captura.cerrar()
+                captura.cola.vaciar()
+            except Exception:  # noqa: BLE001
+                pass
+        self.nivel_microfono_dbfs = -60.0
+
+    def _tick_monitor_microfono(self, _dt):
+        captura = self._captura_monitor_mic
+        if captura is None:
+            return False
+        if self.root is not None and self.root.current != "ajustes":
+            self.detener_monitor_microfono()
+            return False
+        bloques = captura.cola.sacar_todos()
+        if not bloques:
+            self.nivel_microfono_dbfs = max(-60.0, self.nivel_microfono_dbfs * 0.85 + (-60.0) * 0.15)
+            return True
+        from audio.senal import nivel_dbfs
+        medido = max(float(nivel_dbfs(b.muestras)) for b in bloques[-3:])
+        medido = max(-60.0, min(0.0, medido))
+        alfa = 0.50 if medido > self.nivel_microfono_dbfs else 0.22
+        self.nivel_microfono_dbfs = self.nivel_microfono_dbfs + (medido - self.nivel_microfono_dbfs) * alfa
+        return True
 
     def calibrar_ahora(self):
         if self.sensibilidad_manual:
@@ -686,6 +837,7 @@ class WynikApp(MDApp):
             return
         if not self._guia_en_silencio(self.calibrar_ahora):  # el ruido de fondo no incluye la guía
             return
+        self.detener_monitor_microfono()
         self._cancelar_calibracion()
         motor = MotorDeEscucha(self._perfil(), self.la4, captura=self._crear_captura(),
                                usar_hilo=self.usar_hilo_analisis)
@@ -708,7 +860,10 @@ class WynikApp(MDApp):
             return True
         self.ruido_calibrado = motor.ruido
         self._cancelar_calibracion()
+        self._actualizar_umbral_microfono_ui()
         self.texto_calibracion = self._describir_ruido(self.ruido_calibrado)
+        if self.root is not None and self.root.current == "ajustes":
+            self.iniciar_monitor_microfono()
         return False
 
     def _cancelar_calibracion(self):
@@ -727,6 +882,8 @@ class WynikApp(MDApp):
             self._motor_sensibilidad.detener()
             self._motor_sensibilidad = None
         self._cola_sensibilidad = None
+        if self.root is not None and self.root.current == "ajustes":
+            self.iniciar_monitor_microfono()
 
     def abrir_ajuste_sensibilidad(self):
         """Abre la ventana para ajustar sensibilidad (slider + campo numérico + prueba en vivo)."""
@@ -745,7 +902,9 @@ class WynikApp(MDApp):
         from audio.escucha import MotorDeEscucha
         from servicios.ajustes_service import perfil_ruido_manual
 
+        self.detener_monitor_microfono()
         self._cerrar_prueba_sensibilidad()
+        self.detener_monitor_microfono()
         cola = queue.SimpleQueue()
         motor = MotorDeEscucha(
             self._perfil(), self.la4, perfil_ruido_manual(int(self.sensibilidad_microfono)),
@@ -1161,10 +1320,23 @@ class WynikApp(MDApp):
             self._ultima_ruta = ruta
         self._actualizar_textos_inicio()
 
+    def _actualizar_pie_inicio(self, dispositivos=None):
+        if dispositivos is None:
+            try:
+                from audio.captura import dispositivos_de_entrada
+                dispositivos = dispositivos_de_entrada()
+            except Exception:  # noqa: BLE001
+                dispositivos = []
+        self.microfono_disponible = bool(dispositivos)
+        estado_mic = "Micrófono listo" if self.microfono_disponible else "Sin micrófono detectado"
+        self.texto_pie_inicio = f"{estado_mic} · La4 {self.la4:g} Hz"
+
     def _actualizar_textos_inicio(self):
         n = len(self.historial_partituras)
         self.texto_biblioteca = ("Ninguna todavía" if n == 0 else
                                  "1 partitura" if n == 1 else f"{n} partituras")
+        palabra = "partitura" if n == 1 else "partituras"
+        self.texto_pie_biblioteca = f"{n} {palabra} · Almacenamiento local"
         try:
             grupos = {g["partitura"]: g for g in resumen_por_partitura(cargar_progreso())}
         except Exception:  # noqa: BLE001 - el progreso es informativo
@@ -1181,13 +1353,16 @@ class WynikApp(MDApp):
     def refrescar_inicio(self):
         """Textos del inicio (al entrar en él)."""
         self._actualizar_textos_inicio()
+        self._actualizar_pie_inicio()
         try:
             sesiones = cargar_progreso()
         except Exception:  # noqa: BLE001
             sesiones = []
         if sesiones:
             media = sum(s.get("precision", 0) for s in sesiones) / len(sesiones)
-            self.texto_progreso_inicio = f"Media {media * 100:.0f} % · {len(sesiones)} sesiones"
+            n_ses = len(sesiones)
+            palabra_ses = "sesión" if n_ses == 1 else "sesiones"
+            self.texto_progreso_inicio = f"Media {media * 100:.0f} % · {n_ses} {palabra_ses}"
         else:
             self.texto_progreso_inicio = "Sin sesiones todavía"
 
@@ -1196,15 +1371,197 @@ class WynikApp(MDApp):
         if ruta:
             self._elegir_partitura_del_historial(ruta, self.ultima_partitura)
 
-    def _refrescar_lista_partituras(self):
+    def filtrar_partituras_texto(self, texto: str):
+        nuevo = texto or ""
+        if nuevo == self.busqueda_partituras:
+            return
+        self.busqueda_partituras = nuevo
+        self._refrescar_lista_partituras(animar=False)
+
+    def limpiar_busqueda_partituras(self):
+        self.busqueda_partituras = ""
+        try:
+            campo = self.root.get_screen("elegir_partitura").ids.get("campo_busqueda_partituras")
+            if campo is not None and campo.text:
+                campo.text = ""
+        except Exception:  # noqa: BLE001
+            pass
+        self._refrescar_lista_partituras(animar=False)
+
+    def cambiar_filtro_biblioteca(self, filtro: str):
+        if filtro not in ("todas", "guitarra", "piano") or filtro == self.filtro_instrumento_biblioteca:
+            return
+        self.filtro_instrumento_biblioteca = filtro
+        self._refrescar_lista_partituras(animar=True)
+
+    def cambiar_orden_biblioteca(self, orden: str):
+        etiquetas = {
+            "recientes": "Ordenar: Recientes ▾",
+            "precision": "Ordenar: Precisión ▾",
+            "nombre": "Ordenar: Nombre ▾",
+        }
+        if orden not in etiquetas:
+            return
+        self.orden_biblioteca = orden
+        self.texto_orden_biblioteca = etiquetas[orden]
+        self._refrescar_lista_partituras(animar=True)
+
+    def abrir_menu_orden_biblioteca(self, boton=None):
+        opciones = (
+            ("recientes", "Recientes"),
+            ("precision", "Precisión"),
+            ("nombre", "Nombre"),
+        )
+        if boton is None:
+            orden_actual = self.orden_biblioteca
+            claves = [c for c, _ in opciones]
+            siguiente = claves[(claves.index(orden_actual) + 1) % len(claves)]
+            self.cambiar_orden_biblioteca(siguiente)
+            return
+
+        from kivy.metrics import dp
+        from kivy.uix.dropdown import DropDown
+        from .componentes import Boton, Superficie
+
+        if self._dropdown_orden_biblioteca is not None:
+            try:
+                self._dropdown_orden_biblioteca.dismiss()
+            except Exception:  # noqa: BLE001
+                pass
+        desplegable = DropDown(auto_width=False, width=max(dp(176), boton.width))
+        panel = Superficie(
+            orientation="vertical",
+            padding=dp(6),
+            spacing=dp(4),
+            size_hint_y=None,
+            radio=dp(16),
+            sombra=True,
+        )
+        panel.bind(minimum_height=panel.setter("height"))
+        for clave, rotulo in opciones:
+            es_activo = clave == self.orden_biblioteca
+            item = Boton(
+                texto=f"✓  {rotulo}" if es_activo else rotulo,
+                variante="primario" if es_activo else "secundario",
+                font_name=tema.FUENTE_TEXTO,
+                bold=es_activo,
+                radio=dp(12),
+            )
+            item.height = dp(40)
+            item.bind(
+                on_release=lambda _btn, c=clave: (
+                    desplegable.dismiss(),
+                    self.cambiar_orden_biblioteca(c),
+                )
+            )
+            panel.add_widget(item)
+        desplegable.add_widget(panel)
+        self._dropdown_orden_biblioteca = desplegable
+        desplegable.open(boton)
+
+    @staticmethod
+    def _formatear_ultima_practica(fecha_iso: str) -> str:
+        if not fecha_iso:
+            return "Sin practicar"
+        try:
+            dt = datetime.datetime.fromisoformat(fecha_iso)
+            fecha_sesion = dt.astimezone().date() if dt.tzinfo else dt.date()
+            hoy = datetime.datetime.now().astimezone().date()
+            dias = (hoy - fecha_sesion).days
+        except ValueError:
+            return "Sin practicar"
+        if dias <= 0:
+            return "Última práctica: hoy"
+        if dias == 1:
+            return "Última práctica: ayer"
+        return f"Última práctica: hace {dias} días"
+
+    def _metadatos_biblioteca(self, ruta: str, inst_sesion: str | None = None) -> dict:
+        inst_respaldo = inst_sesion if inst_sesion in ("guitarra", "piano") else "partitura"
+        if not ruta or not os.path.exists(ruta):
+            return {
+                "existe": False,
+                "instrumento": inst_respaldo,
+                "metadatos": "Archivo no encontrado",
+                "notas": 0,
+            }
+        cache = getattr(self, "_cache_metadatos_partitura", None)
+        if cache is None:
+            cache = {}
+            self._cache_metadatos_partitura = cache
+        try:
+            mtime = os.path.getmtime(ruta)
+        except OSError:
+            mtime = 0.0
+        clave = (ruta, mtime)
+        datos_archivo = cache.get(clave)
+        if datos_archivo is None:
+            try:
+                partitura = cargar_partitura_estructurada(ruta)
+                parte_elegida = None
+                linea_elegida = []
+                preferida = self._partes_por_ruta.get(ruta)
+                for p in partitura.partes:
+                    linea = partitura.linea_de_practica(p.id)
+                    if linea and (parte_elegida is None or p.id == preferida):
+                        parte_elegida = p
+                        linea_elegida = linea
+                        if p.id == preferida:
+                            break
+                if parte_elegida is not None:
+                    compas = (
+                        f"{parte_elegida.compases[0].numerador}/{parte_elegida.compases[0].denominador}"
+                        if parte_elegida.compases
+                        else "4/4"
+                    )
+                    bpm = max(1, int(round(float(partitura.tempo.negras_por_minuto_en(0.0)))))
+                    perfil = parte_elegida.perfil if parte_elegida.perfil in ("guitarra", "piano") else ""
+                    datos_archivo = {
+                        "ok": True,
+                        "perfil": perfil,
+                        "compas": compas,
+                        "bpm": bpm,
+                        "notas": len(linea_elegida),
+                    }
+                else:
+                    datos_archivo = {"ok": False, "notas": 0}
+            except Exception:  # noqa: BLE001
+                datos_archivo = {"ok": False, "notas": 0}
+            cache[clave] = datos_archivo
+
+        if not datos_archivo.get("ok"):
+            return {
+                "existe": True,
+                "instrumento": inst_respaldo,
+                "metadatos": detalle_de_entrada(ruta, None),
+                "notas": 0,
+            }
+        inst = datos_archivo["perfil"] or inst_respaldo
+        etiqueta_inst = {"guitarra": "Guitarra", "piano": "Piano"}.get(inst, "Partitura")
+        n_notas = int(datos_archivo["notas"])
+        palabra_notas = "nota" if n_notas == 1 else "notas"
+        metadatos = (
+            f"{etiqueta_inst} · {datos_archivo['compas']} · "
+            f"{datos_archivo['bpm']} BPM · {n_notas} {palabra_notas}"
+        )
+        return {
+            "existe": True,
+            "instrumento": inst,
+            "metadatos": metadatos,
+            "notas": n_notas,
+        }
+
+    def _refrescar_lista_partituras(self, animar: bool = True):
         try:
             lista_widget = self.root.get_screen("elegir_partitura").ids.song_list
         except Exception:  # noqa: BLE001 - sin interfaz (simulaciones)
             return
+        from kivy.animation import Animation
         from kivy.factory import Factory
         lista_widget.clear_widgets()
         self._actualizar_textos_inicio()
         if not self.historial_partituras:
+            self.biblioteca_filtrada_vacia = False
             return   # el estado vacío lo muestra wynik.kv
         try:
             sesiones = cargar_progreso()
@@ -1212,17 +1569,107 @@ class WynikApp(MDApp):
             instrumentos = {s.get("partitura"): s.get("instrumento") for s in sesiones}
         except Exception:  # noqa: BLE001 - el progreso es informativo
             progreso, instrumentos = {}, {}
-        for entrada in reversed(self.historial_partituras):
-            existe = os.path.exists(entrada["ruta"])
-            instrumento = instrumentos.get(entrada["nombre"])
-            fila = Factory.FilaPartitura(
-                titulo=entrada["nombre"], existe=existe,
-                detalle=detalle_de_entrada(entrada["ruta"], progreso.get(entrada["nombre"])),
-                instrumento=instrumento if instrumento in ("guitarra", "piano") else "partitura")
-            fila.bind(on_release=lambda _fila, ruta=entrada["ruta"], nombre=entrada["nombre"]: (
-                self._elegir_partitura_del_historial(ruta, nombre)))
-            fila.bind(on_borrar=lambda _fila, ruta=entrada["ruta"], nombre=entrada["nombre"]: (
-                self.confirmar_eliminar_partitura(ruta, nombre)))
+
+        termino = unicodedata.normalize("NFKD", self.busqueda_partituras.strip()).casefold()
+        filtro_inst = self.filtro_instrumento_biblioteca
+
+        elementos = []
+        total_hist = len(self.historial_partituras)
+        for idx_hist, entrada in enumerate(self.historial_partituras):
+            nombre = entrada["nombre"]
+            ruta = entrada["ruta"]
+            info_prog = progreso.get(nombre)
+            meta = self._metadatos_biblioteca(ruta, instrumentos.get(nombre))
+            if filtro_inst in ("guitarra", "piano") and meta["instrumento"] != filtro_inst:
+                continue
+            if termino:
+                texto_buscable = unicodedata.normalize(
+                    "NFKD", f"{nombre} {meta['metadatos']}"
+                ).casefold()
+                if termino not in texto_buscable:
+                    continue
+            tiene_prog = bool(info_prog and info_prog.get("sesiones"))
+            mejor_prec = float(info_prog.get("mejor", 0.0)) if tiene_prog else 0.0
+            fecha_iso = str(info_prog.get("fecha", "")) if tiene_prog else ""
+            elementos.append({
+                "orden_reciente": idx_hist,
+                "fecha_iso": fecha_iso,
+                "nombre": nombre,
+                "ruta": ruta,
+                "meta": meta,
+                "tiene_progreso": tiene_prog,
+                "precision": mejor_prec,
+                "texto_ultima": self._formatear_ultima_practica(fecha_iso) if tiene_prog else "Sin practicar",
+            })
+
+        if self.orden_biblioteca == "precision":
+            elementos.sort(
+                key=lambda e: (
+                    1 if e["tiene_progreso"] else 0,
+                    e["precision"],
+                    e["orden_reciente"],
+                ),
+                reverse=True,
+            )
+        elif self.orden_biblioteca == "nombre":
+            elementos.sort(
+                key=lambda e: unicodedata.normalize("NFKD", e["nombre"]).casefold()
+            )
+        else:
+            # Recientes: prioriza la última práctica más reciente y, a igualdad o sin practicar,
+            # conserva arriba las partituras recién importadas.
+            elementos.sort(
+                key=lambda e: (
+                    1 if e["fecha_iso"] else 0,
+                    e["fecha_iso"],
+                    e["orden_reciente"] / max(1, total_hist),
+                ),
+                reverse=True,
+            )
+
+        self.biblioteca_filtrada_vacia = len(elementos) == 0
+        clase_tarjeta = (
+            Factory.TarjetaPartituraAero
+            if hasattr(Factory, "TarjetaPartituraAero")
+            else Factory.FilaPartitura
+        )
+        for idx, item in enumerate(elementos):
+            meta = item["meta"]
+            kwargs = {
+                "titulo": item["nombre"],
+                "existe": meta["existe"],
+                "detalle": meta["metadatos"],
+                "instrumento": meta["instrumento"],
+            }
+            if clase_tarjeta is not Factory.FilaPartitura:
+                kwargs.update({
+                    "tiene_progreso": item["tiene_progreso"],
+                    "precision": item["precision"],
+                    "texto_ultima_practica": item["texto_ultima"],
+                    "al_borrar": lambda ruta=item["ruta"], nombre=item["nombre"]: (
+                        self.confirmar_eliminar_partitura(ruta, nombre)
+                    ),
+                })
+            fila = clase_tarjeta(**kwargs)
+            fila.bind(
+                on_release=lambda _fila, ruta=item["ruta"], nombre=item["nombre"]: (
+                    self._elegir_partitura_del_historial(ruta, nombre)
+                )
+            )
+            if clase_tarjeta is Factory.FilaPartitura:
+                fila.bind(
+                    on_borrar=lambda _fila, ruta=item["ruta"], nombre=item["nombre"]: (
+                        self.confirmar_eliminar_partitura(ruta, nombre)
+                    )
+                )
+            if animar and idx < 8:
+                fila.opacity = 0.0
+                Clock.schedule_once(
+                    lambda _dt, w=fila: Animation(
+                        opacity=1.0, d=tema.DURACION_LISTA, t="out_cubic"
+                    ).start(w),
+                    0.05 * idx,
+                )
             lista_widget.add_widget(fila)
 
     def confirmar_eliminar_partitura(self, ruta: str, nombre: str):
@@ -1649,6 +2096,8 @@ class WynikApp(MDApp):
         if controlador is None:
             return
         actualizacion = controlador.actualizar()
+        if not actualizacion.eventos and self.estado_practica == "escuchando":
+            self.nivel_practica_dbfs = max(-60.0, self.nivel_practica_dbfs * 0.88 + (-60.0) * 0.12)
         for procesado in actualizacion.eventos:
             self._procesar_evento(procesado)
         for cambio in actualizacion.cambios:
@@ -1665,6 +2114,8 @@ class WynikApp(MDApp):
         """Muestra lo que se oyó (cada evento de la sesión vigente)."""
         from nucleo.eventos import TipoEvento
         evento = procesado.evento
+        if getattr(evento, "nivel_dbfs", None) is not None:
+            self.nivel_practica_dbfs = max(-60.0, min(0.0, float(evento.nivel_dbfs)))
         if evento.tipo is TipoEvento.FIN:
             return
         if evento.tipo is TipoEvento.NOTA:
@@ -1747,6 +2198,8 @@ class WynikApp(MDApp):
 
     def _aplicar_estado(self, estado: str, cuenta: int = 0):
         self.estado_practica = estado
+        if estado != "escuchando":
+            self.nivel_practica_dbfs = -60.0
         modo = "sigue el tempo" if self.seguir_de_largo else "la partitura espera cada nota"
         textos = {
             "lista": ("Lista", "Empezar", "play"),
@@ -2045,14 +2498,26 @@ class WynikApp(MDApp):
         except Exception:  # noqa: BLE001
             return
         from kivy.factory import Factory
+        from .componentes import BarraProgreso
         lista.clear_widgets()
         lista_partituras.clear_widgets()
-        for grupo in grupos[:12]:
+        for idx, grupo in enumerate(grupos[:12]):
             n = grupo["sesiones"]
-            lista_partituras.add_widget(Factory.FilaPartituraProgreso(
+            fila_p = Factory.FilaPartituraProgreso(
                 titulo=grupo["partitura"], mejor=float(grupo["mejor"]),
                 detalle=(f"mejor {round(100 * grupo['mejor'])} % · última {round(100 * grupo['ultima'])} % · "
-                         f"{n} {'sesión' if n == 1 else 'sesiones'}")))
+                         f"{n} {'sesión' if n == 1 else 'sesiones'}"))
+            lista_partituras.add_widget(fila_p)
+            for hijo in fila_p.walk():
+                if isinstance(hijo, BarraProgreso):
+                    hijo.animar_desde_cero(retraso=0.05 * min(idx, 8))
+        anillo = pantalla.ids.get("anillo_progreso")
+        if anillo is not None and hasattr(anillo, "animar_desde_cero"):
+            anillo.valor = float(self.progreso_media)
+            anillo.animar_desde_cero()
+        grafico = pantalla.ids.get("grafico_sesiones")
+        if grafico is not None and hasattr(grafico, "animar_desde_cero"):
+            grafico.animar_desde_cero()
         for sesion in reversed(sesiones[-40:]):
             iso = sesion.get("fecha", "")
             # «16/10 16:12»: la línea tiene que caber en una pantalla de teléfono.

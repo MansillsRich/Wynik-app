@@ -24,6 +24,7 @@ from kivy.uix.widget import Widget
 from nucleo.digitacion import es_tecla_negra
 from nucleo.musica import Altura
 
+from .. import tema
 from . import dibujo
 
 INCRUSTACIONES = {3, 5, 7, 9, 15, 17, 19, 21}
@@ -46,13 +47,25 @@ class GuiaInstrumentoWidget(Widget):
         self.bind(pos=self.redibujar, size=self.redibujar, modelo=self.redibujar,
                   solfeo=self.redibujar)
 
+    @staticmethod
+    def _dibujar_halo_punto(x: float, y: float, radio: float):
+        """Resplandor cian (`HALO_ACTUAL`) en la posición activa del instrumento."""
+        r_ext = radio * 1.62
+        Color(*tema.con_alfa(tema.PRIMARIO_AQUA, 0.14))
+        Ellipse(pos=(x - r_ext, y - r_ext), size=(2 * r_ext, 2 * r_ext))
+        Color(*tema.HALO_ACTUAL)
+        Ellipse(pos=(x - radio * 1.28, y - radio * 1.28), size=(2.56 * radio, 2.56 * radio))
+        Color(*tema.con_alfa(tema.PRIMARIO_AQUA, 0.55))
+        Line(circle=(x, y, radio * 1.38), width=dp(1.0))
+
     def redibujar(self, *args):
         self.canvas.clear()
         if self.width < dp(60) or self.height < dp(40):
             return
         tipo = self.modelo.get("tipo", "vacio")
         with self.canvas:
-            Color(*dibujo.PAPEL)
+            # Contenedor «Aero Limpio»: fondo 0.96 sin brillos sobre la guía.
+            Color(*tema.SUPERFICIE_LIMPIA)
             RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
             if tipo == "guitarra":
                 self._diapason(self.modelo)
@@ -67,7 +80,8 @@ class GuiaInstrumentoWidget(Widget):
     # ------------------------------------------------------------------------------------
     #  Guitarra
     # ------------------------------------------------------------------------------------
-    def _rejilla(self, primer_traste: int, n_trastes: int, afinacion, marcas_izquierda=None):
+    def _rejilla(self, primer_traste: int, n_trastes: int, afinacion, marcas_izquierda=None,
+                 cuerda_resaltada: int | None = None):
         """Dibuja cuerdas y trastes; devuelve una función (cuerda, traste) → (x, y)."""
         # El diapasón no crece sin límite: en ventanas grandes se centra con proporciones fijas.
         separacion = min((self.height - dp(34)) / 5.0, dp(30))
@@ -93,16 +107,25 @@ class GuiaInstrumentoWidget(Widget):
                 Ellipse(pos=(x - dp(3), abajo + alto * 0.3 - dp(3)), size=(dp(6), dp(6)))
                 Ellipse(pos=(x - dp(3), abajo + alto * 0.7 - dp(3)), size=(dp(6), dp(6)))
             dibujo.texto(str(traste), x, abajo - dp(12), tam * 0.85, dibujo.TINTA_SUAVE)
-        Color(*dibujo.TINTA)
+        Color(*tema.con_alfa(dibujo.TINTA, 0.85))
         for indice in range(n_trastes + 1):
             x = izquierda + indice * ancho_traste
             ancho = dp(2.5) if (indice == 0 and primer_traste == 1) else dp(0.8)
             Line(points=[x, abajo, x, arriba], width=ancho)
         for cuerda in range(1, 7):
             y = y_cuerda(cuerda)
-            Line(points=[izquierda, y, derecha, y], width=dp(0.5 + 0.18 * cuerda))
+            if cuerda_resaltada == cuerda:
+                Color(*tema.HALO_ACTUAL)
+                Line(points=[izquierda, y, derecha, y], width=dp(3.4))
+                Color(*tema.PRIMARIO_AQUA)
+                Line(points=[izquierda, y, derecha, y], width=dp(0.8 + 0.18 * cuerda))
+            else:
+                Color(*tema.con_alfa(dibujo.TINTA, 0.82))
+                Line(points=[izquierda, y, derecha, y], width=dp(0.5 + 0.18 * cuerda))
             nombre = _nombre(afinacion[cuerda - 1], self.solfeo, octava=False)
-            dibujo.texto(nombre, izquierda - dp(24), y, tam * 0.85, dibujo.TINTA_SUAVE)
+            color_txt = tema.PRIMARIO_AQUA if cuerda_resaltada == cuerda else dibujo.TINTA_SUAVE
+            dibujo.texto(nombre, izquierda - dp(24), y, tam * 0.85, color_txt,
+                         negrita=(cuerda_resaltada == cuerda))
 
         def posicion(cuerda, traste):
             if traste == 0:
@@ -130,7 +153,7 @@ class GuiaInstrumentoWidget(Widget):
         cuerda, traste, dedo = posicion
         alternativas = [tuple(a) for a in modelo.get("alternativas", [])]
         primer, n = self._ventana([traste])
-        punto, separacion, tam = self._rejilla(primer, n, afinacion)
+        punto, separacion, tam = self._rejilla(primer, n, afinacion, cuerda_resaltada=cuerda)
         radio = max(dp(6), separacion * 0.42)
         for c, t in alternativas:
             if t == 0 or primer <= t < primer + n:
@@ -138,13 +161,19 @@ class GuiaInstrumentoWidget(Widget):
                 Color(*dibujo.TINTA_SUAVE)
                 Line(circle=(x, y, radio * 0.8), width=dp(1))
         x, y = punto(cuerda, traste)
-        Color(*dibujo.ACTUAL)
+        self._dibujar_halo_punto(x, y, radio)
         if traste == 0:
-            Line(circle=(x, y, radio * 0.75), width=dp(1.6))
+            Color(*tema.SUPERFICIE_LIMPIA)
+            Ellipse(pos=(x - radio * 0.78, y - radio * 0.78), size=(1.56 * radio, 1.56 * radio))
+            Color(*tema.PRIMARIO_AQUA)
+            Line(circle=(x, y, radio * 0.78), width=dp(1.8))
         else:
+            Color(*tema.PRIMARIO_AQUA)
             Ellipse(pos=(x - radio, y - radio), size=(2 * radio, 2 * radio))
+            Color(*tema.PRIMARIO)
+            Line(circle=(x, y, radio), width=dp(1.0))
             if dedo:
-                dibujo.texto(str(dedo), x, y, tam, dibujo.PAPEL, negrita=True)
+                dibujo.texto(str(dedo), x, y, tam, tema.SOBRE_PRIMARIO, negrita=True)
 
     def _acorde(self, modelo):
         afinacion = modelo.get("afinacion") or (64, 59, 55, 50, 45, 40)
@@ -155,16 +184,22 @@ class GuiaInstrumentoWidget(Widget):
         primer, n = self._ventana([t for t in trastes if t is not None])
         punto, separacion, tam = self._rejilla(primer, n, afinacion)
         radio = max(dp(6), separacion * 0.42)
-        color = dibujo.ACTUAL if validado else dibujo.TINTA_SUAVE
+        color = tema.PRIMARIO_AQUA if validado else dibujo.TINTA_SUAVE
         for traste_c, desde, hasta, dedo_c in cejillas:
             if not primer <= traste_c < primer + n:
                 continue
             x, y_grave = punto(desde, traste_c)
             _, y_aguda = punto(hasta, traste_c)
+            Color(*tema.HALO_ACTUAL)
+            RoundedRectangle(
+                pos=(x - radio * 1.1, y_grave - radio * 1.15),
+                size=(2.2 * radio, y_aguda - y_grave + 2.3 * radio),
+                radius=[radio * 1.1],
+            )
             Color(*color)
             RoundedRectangle(pos=(x - radio * 0.8, y_grave - radio * 0.9), size=(1.6 * radio, y_aguda - y_grave + 1.8 * radio),
                              radius=[radio * 0.8])
-            dibujo.texto(str(dedo_c), x, (y_grave + y_aguda) / 2, tam, dibujo.PAPEL, negrita=True)
+            dibujo.texto(str(dedo_c), x, (y_grave + y_aguda) / 2, tam, tema.SOBRE_PRIMARIO, negrita=True)
         for i, traste in enumerate(trastes):
             cuerda = 6 - i
             if traste is None:
@@ -172,9 +207,11 @@ class GuiaInstrumentoWidget(Widget):
                 dibujo.texto("×", x, y, tam * 1.1, dibujo.TINTA_SUAVE)
                 continue
             x, y = punto(cuerda, traste)
+            if validado:
+                self._dibujar_halo_punto(x, y, radio * 0.92)
             Color(*color)
             if traste == 0:
-                Line(circle=(x, y, radio * 0.75), width=dp(1.5))
+                Line(circle=(x, y, radio * 0.75), width=dp(1.6))
             elif any(c[0] == traste and c[2] <= cuerda <= c[1] for c in cejillas):
                 continue  # la cubre la barra de la cejilla
             elif not validado:
@@ -182,7 +219,7 @@ class GuiaInstrumentoWidget(Widget):
             else:
                 Ellipse(pos=(x - radio, y - radio), size=(2 * radio, 2 * radio))
                 if dedos and dedos[i]:
-                    dibujo.texto(str(dedos[i]), x, y, tam, dibujo.PAPEL, negrita=True)
+                    dibujo.texto(str(dedos[i]), x, y, tam, tema.SOBRE_PRIMARIO, negrita=True)
 
     # ------------------------------------------------------------------------------------
     #  Piano
@@ -208,13 +245,16 @@ class GuiaInstrumentoWidget(Widget):
             x = izquierda + i * ancho
             x_blanca[midi] = x
             esperada = midi in teclas
-            Color(*(dibujo.ACTUAL if esperada else dibujo.PAPEL))
+            if esperada:
+                Color(*tema.HALO_ACTUAL)
+                RoundedRectangle(pos=(x - dp(2), abajo - dp(2)), size=(ancho + dp(4), alto + dp(4)), radius=[dp(4)])
+            Color(*(tema.PRIMARIO_AQUA if esperada else tema.SOBRE_PRIMARIO))
             Rectangle(pos=(x, abajo), size=(ancho, alto))
-            Color(*dibujo.TINTA)
-            Line(rectangle=(x, abajo, ancho, alto), width=dp(0.6))
+            Color(*(tema.PRIMARIO if esperada else tema.con_alfa(dibujo.TINTA, 0.72)))
+            Line(rectangle=(x, abajo, ancho, alto), width=dp(1.1) if esperada else dp(0.6))
             if esperada:
                 dibujo.texto(_nombre(midi, self.solfeo), x + ancho / 2, abajo + dp(12), tam,
-                             dibujo.PAPEL, negrita=True)
+                             tema.SOBRE_PRIMARIO, negrita=True)
             elif midi % 12 == 0:
                 dibujo.texto(_nombre(midi, self.solfeo), x + ancho / 2, abajo + dp(12), tam * 0.9,
                              dibujo.TINTA_SUAVE)
@@ -227,11 +267,18 @@ class GuiaInstrumentoWidget(Widget):
             x = x_blanca[midi - 1] + ancho - ancho_negra / 2
             x_negra[midi] = x
             esperada = midi in teclas
-            Color(*(dibujo.ACTUAL if esperada else dibujo.TINTA))
+            if esperada:
+                Color(*tema.HALO_ACTUAL)
+                RoundedRectangle(
+                    pos=(x - dp(2.5), arriba - alto_negra - dp(2.5)),
+                    size=(ancho_negra + dp(5), alto_negra + dp(5)),
+                    radius=[dp(4)],
+                )
+            Color(*(tema.PRIMARIO_AQUA if esperada else dibujo.TINTA))
             Rectangle(pos=(x, arriba - alto_negra), size=(ancho_negra, alto_negra))
             if esperada:
                 dibujo.texto(_nombre(midi, self.solfeo), x + ancho_negra / 2,
-                             arriba - alto_negra + dp(12), tam * 0.85, dibujo.PAPEL, negrita=True)
+                             arriba - alto_negra + dp(12), tam * 0.85, tema.SOBRE_PRIMARIO, negrita=True)
 
         def caja(midi):
             if midi in x_blanca:
@@ -244,7 +291,7 @@ class GuiaInstrumentoWidget(Widget):
             datos = caja(midi)
             if datos:
                 x, y, w, h = datos
-                dibujo.texto(str(dedo), x + w / 2, arriba + dp(11), tam, dibujo.ACTUAL, negrita=True)
+                dibujo.texto(str(dedo), x + w / 2, arriba + dp(11), tam, tema.PRIMARIO_AQUA, negrita=True)
         if detectada is not None:
             datos = caja(int(detectada))
             color = dibujo.CORRECTO if acierto else dibujo.INCORRECTO

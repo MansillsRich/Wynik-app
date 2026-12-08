@@ -27,6 +27,7 @@ from kivy.uix.widget import Widget
 
 from nucleo.notacion import altura_total, tramo_visible
 
+from .. import tema
 from . import dibujo
 
 ESPACIO_MIN_DP = 5.0
@@ -35,7 +36,7 @@ MARGEN_VERTICAL = 3.2       # espacios libres arriba y abajo (el símbolo de est
 
 
 class PartituraWidget(Widget):
-    """Fragmento de la partitura que rodea a la nota actual."""
+    """Fragmento de la partitura que rodea a la nota actual (modo «Aero Limpio»)."""
 
     notas = ListProperty([])
     estados = ListProperty([])
@@ -65,7 +66,8 @@ class PartituraWidget(Widget):
         if self.width < 40 or self.height < 40:
             return
         with self.canvas:
-            Color(*dibujo.PAPEL)
+            # Contenedor «Aero Limpio»: fondo 0.96 sin reflejos sobre el pentagrama.
+            Color(*tema.SUPERFICIE_LIMPIA)
             RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
             disp = self.disposicion
             if disp is None or not self.notas:
@@ -103,17 +105,17 @@ class PartituraWidget(Widget):
                 return px(x + desplazamiento)
 
             estados_por_tiempo = self._estados_por_tiempo()
-            # banda de la posición actual (detrás de todo)
+            # Banda suave de la posición actual (detrás de todo)
             for tiempo, (indice, _p, _e) in estados_por_tiempo.items():
                 x = disp.columnas.get(tiempo)
                 if indice == int(self.indice) and x is not None and izq - 0.5 <= x <= der:
                     alto_banda = py(disp.y_central(1) + 3.5) - py(disp.y_central(disp.pentagramas) - 3.5)
-                    Color(*dibujo.ACTUAL_SUAVE)
+                    Color(*tema.con_alfa(tema.PRIMARIO_AQUA, 0.12))
                     RoundedRectangle(pos=(X(x) - 1.6 * espacio, py(disp.y_central(disp.pentagramas) - 3.5)),
                                      size=(3.2 * espacio, alto_banda), radius=[espacio * 0.8])
                     break
-            # pentagramas
-            Color(*dibujo.TINTA)
+            # Pentagramas (alto contraste en modo Aero Limpio)
+            Color(*tema.con_alfa(dibujo.TINTA, 0.85))
             for p in range(1, disp.pentagramas + 1):
                 for k in range(-2, 3):
                     y = py(disp.y_central(p) + k)
@@ -124,9 +126,12 @@ class PartituraWidget(Widget):
             for e in disp.visibles(izq, der):
                 if contexto and e.x < izq and e.tipo in ("clave", "armadura", "cifra"):
                     continue
+                es_actual = self._es_nota_actual(e, estados_por_tiempo)
+                if es_actual and e.tipo == "cabeza":
+                    self._dibujar_halo_actual(X(e.x), py(e.y), espacio)
                 color = self._color_de(e, estados_por_tiempo)
                 self._dibujar(e, X, py, espacio, grosor, color)
-            # símbolo de estado y marca de la nota actual
+            # Símbolo de estado (✓ / ≈ / ✗ / – / ? / ! / ○) y marca de la nota actual (▲)
             y_simbolo = py(disp.y_central(disp.pentagramas) - 4.2)
             for tiempo, (indice, pentagrama, estado) in estados_por_tiempo.items():
                 x = disp.columnas.get(tiempo)
@@ -136,7 +141,7 @@ class PartituraWidget(Widget):
                 if simbolo:
                     dibujo.texto(simbolo, X(x), y_simbolo, espacio * 1.5, color, negrita=True)
                 if indice == int(self.indice):
-                    dibujo.texto("▲", X(x), y_simbolo - espacio * 1.4, espacio * 1.1, dibujo.ACENTO)
+                    dibujo.texto("▲", X(x), y_simbolo - espacio * 1.4, espacio * 1.1, tema.PRIMARIO_AQUA)
             StencilUnUse()
             Rectangle(pos=self.pos, size=self.size)
             StencilPop()
@@ -150,6 +155,27 @@ class PartituraWidget(Widget):
             resultado[round(float(nota.get("offset_beats", 0.0)), 6)] = (i, int(nota.get("pentagrama", 1)), estado)
         return resultado
 
+    def _es_nota_actual(self, e, estados_por_tiempo) -> bool:
+        if e.inicio is None or e.tipo in ("clave", "armadura", "cifra", "barra_compas"):
+            return False
+        datos = estados_por_tiempo.get(round(e.inicio, 6))
+        if datos is None or e.pentagrama != datos[1]:
+            return False
+        indice, _, _estado = datos
+        return indice == int(self.indice)
+
+    @staticmethod
+    def _dibujar_halo_actual(cx: float, cy: float, espacio: float):
+        """Resplandor cian (`HALO_ACTUAL`) alrededor de la cabeza de la nota activa."""
+        r_ext = espacio * 1.65
+        r_int = espacio * 1.15
+        Color(*tema.con_alfa(tema.PRIMARIO_AQUA, 0.14))
+        Ellipse(pos=(cx - r_ext, cy - r_ext), size=(r_ext * 2, r_ext * 2))
+        Color(*tema.HALO_ACTUAL)
+        Ellipse(pos=(cx - r_int, cy - r_int), size=(r_int * 2, r_int * 2))
+        Color(*tema.con_alfa(tema.PRIMARIO_AQUA, 0.55))
+        Line(circle=(cx, cy, r_ext * 0.88), width=dp(1.1))
+
     def _color_de(self, e, estados_por_tiempo):
         if e.inicio is None or e.tipo in ("clave", "armadura", "cifra", "barra_compas"):
             return dibujo.TINTA
@@ -160,7 +186,7 @@ class PartituraWidget(Widget):
         color, _ = dibujo.ESTILO_ESTADO.get(estado, (None, ""))
         if color is not None:
             return color
-        return dibujo.ACTUAL if indice == int(self.indice) else dibujo.TINTA
+        return tema.PRIMARIO_AQUA if indice == int(self.indice) else dibujo.TINTA
 
     def _dibujar(self, e, X, Y, espacio, grosor, color):
         t = e.tipo
