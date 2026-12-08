@@ -1369,10 +1369,38 @@ ScreenManager:
                                     halign: "right"
                                     valign: "middle"
                                     text_size: self.size
-                            Secundario:
-                                text: "Usa audífonos si activas pista o metrónomo."
-                                font_size: sp(T.T_ETIQUETA)
-                                color: T.DESAFINADO if (app.metronomo_activo or app.pista_en_practica) else T.TINTA_SUAVE
+                            Bloque:
+                                visible: app.pista_en_practica or app.metronomo_activo
+                                size_hint_y: None
+                                height: aviso_vol_prep.height + dp(12)
+                                padding: dp(10), dp(6)
+                                spacing: dp(8)
+                                canvas.before:
+                                    Color:
+                                        rgba: T.ACENTO_SUAVE if (app.pista_en_practica and app.volumen_pista > 0.40) else T.con_alfa(T.ACENTO_SUAVE, 0.55)
+                                    RoundedRectangle:
+                                        pos: self.pos
+                                        size: self.size
+                                        radius: [dp(10)]
+                                    Color:
+                                        rgba: T.ACENTO if (app.pista_en_practica and app.volumen_pista > 0.40) else T.con_alfa(T.ACENTO, 0.35)
+                                    Line:
+                                        rounded_rectangle: (self.x, self.y, self.width, self.height, dp(10))
+                                        width: dp(1.2 if (app.pista_en_practica and app.volumen_pista > 0.40) else 0.8)
+                                Icono:
+                                    icono: "alert-outline"
+                                    color: T.DESAFINADO
+                                    font_size: sp(17)
+                                    size_hint: None, None
+                                    size: dp(20), dp(20)
+                                    pos_hint: {"center_y": .5}
+                                Etiqueta:
+                                    id: aviso_vol_prep
+                                    text: "Si la guía suena muy alta, el micrófono puede fallar al detectar tus notas (baja el volumen o usa audífonos)."
+                                    font_size: sp(11.5)
+                                    bold: app.pista_en_practica and app.volumen_pista > 0.40
+                                    color: T.TINTA if (app.pista_en_practica and app.volumen_pista > 0.40) else T.TINTA_SUAVE
+                                    lineas: 2
         BarraAccion:
             ancho_max: dp(560)
             Boton:
@@ -1600,13 +1628,14 @@ ScreenManager:
                         indice: app.indice_actual
                         size_hint_y: None
                         height: dp(14)
+                    # Fila 1 (ancho completo): Nota X de Y + estado de la sesión sin recorte
                     BoxLayout:
                         size_hint_y: None
-                        height: dp(34)
-                        spacing: dp(6)
+                        height: dp(20)
+                        spacing: dp(8)
                         Widget:
                             size_hint: None, None
-                            size: dp(10), dp(10)
+                            size: dp(9), dp(9)
                             pos_hint: {"center_y": .5}
                             canvas:
                                 Color:
@@ -1620,39 +1649,51 @@ ScreenManager:
                                     pos: self.pos
                                     size: self.size
                         Label:
-                            text: app.texto_progreso + (" · " + app.texto_estado if app.texto_estado else "")
-                            font_name: T.FUENTE_TEXTO
+                            text: app.texto_progreso
+                            font_name: T.FUENTE_TITULO
+                            bold: True
                             font_size: sp(T.T_ETIQUETA + 0.5)
+                            color: T.TINTA
+                            size_hint_x: None
+                            width: self.texture_size[0]
+                            valign: "middle"
+                        Label:
+                            text: app.texto_estado
+                            font_name: T.FUENTE_TEXTO
+                            font_size: sp(T.T_ETIQUETA)
                             color: T.TINTA_SUAVE
-                            halign: "left"
+                            halign: "right"
                             valign: "middle"
                             text_size: self.size
                             shorten: True
-                        BotonAjustado:
+                    # Fila 2: Botones Metrónomo y Pista al practicar
+                    BoxLayout:
+                        size_hint_y: None
+                        height: dp(34)
+                        spacing: dp(8)
+                        Boton:
                             icono: "metronome"
-                            texto: "Metrónomo" if root.width >= dp(460) else ""
+                            texto: "Metrónomo: Sí" if app.metronomo_activo else "Metrónomo"
                             variante: "acento" if app.metronomo_activo else "secundario"
-                            radio: dp(16)
-                            relleno_x: dp(10)
+                            radio: dp(14)
                             height: dp(32)
                             pos_hint: {"center_y": .5}
                             on_release: app.toggle_metronomo()
-                        BotonAjustado:
+                        Boton:
                             icono: "headphones"
-                            texto: "Pista" if root.width >= dp(360) else ""
-                            variante: "primario" if app.pista_en_practica else ("tonal" if app.reproduciendo_audio else "secundario")
-                            radio: dp(16)
-                            relleno_x: dp(10)
+                            texto: f"Pista {int(round(app.volumen_pista * 100))} %" if app.pista_en_practica else "Pista"
+                            variante: "primario" if app.pista_en_practica else "secundario"
+                            radio: dp(14)
                             height: dp(32)
                             pos_hint: {"center_y": .5}
                             on_release: app.toggle_pista_en_practica()
-                    # Control compacto de volumen de la pista al practicar (0 % - 100 %)
+                    # Control compacto de volumen + advertencia inteligente en ámbar
                     Bloque:
                         visible: app.pista_en_practica or app.metronomo_activo
                         orientation: "vertical"
                         size_hint_y: None
                         height: self.minimum_height
-                        spacing: dp(2)
+                        spacing: dp(4)
                         BoxLayout:
                             size_hint_y: None
                             height: dp(28) if app.pista_en_practica else 0
@@ -1661,7 +1702,7 @@ ScreenManager:
                             spacing: dp(8)
                             Icono:
                                 icono: "volume-high" if app.volumen_pista > 0.01 else "volume-mute"
-                                color: T.PRIMARIO_AQUA
+                                color: T.ACENTO if app.volumen_pista > 0.40 else T.PRIMARIO_AQUA
                                 font_size: sp(17)
                                 size_hint: None, None
                                 size: dp(20), dp(20)
@@ -1673,25 +1714,50 @@ ScreenManager:
                                 value: app.volumen_pista
                                 cursor_size: dp(16), dp(16)
                                 value_track: True
-                                value_track_color: T.PRIMARIO_AQUA
+                                value_track_color: T.ACENTO if app.volumen_pista > 0.40 else T.PRIMARIO_AQUA
                                 on_value: app.cambiar_volumen_pista(self.value)
                             Label:
                                 text: f"{int(round(app.volumen_pista * 100))} %"
                                 font_name: T.FUENTE_TITULO
                                 bold: True
                                 font_size: sp(12)
-                                color: T.TINTA
+                                color: T.DESAFINADO if app.volumen_pista > 0.40 else T.TINTA
                                 size_hint_x: None
                                 width: dp(38)
                                 halign: "right"
                                 valign: "middle"
                                 text_size: self.size
-                        Etiqueta:
-                            text: "Usa audífonos si activas pista o metrónomo."
-                            font_size: sp(11)
-                            color: T.DESAFINADO
-                            halign: "center"
-                            lineas: 1
+                        BoxLayout:
+                            size_hint_y: None
+                            height: aviso_vol_prac.height + dp(8)
+                            padding: dp(8), dp(4)
+                            spacing: dp(6)
+                            canvas.before:
+                                Color:
+                                    rgba: T.ACENTO_SUAVE if (app.pista_en_practica and app.volumen_pista > 0.40) else T.con_alfa(T.ACENTO_SUAVE, 0.55)
+                                RoundedRectangle:
+                                    pos: self.pos
+                                    size: self.size
+                                    radius: [dp(9)]
+                                Color:
+                                    rgba: T.ACENTO if (app.pista_en_practica and app.volumen_pista > 0.40) else T.con_alfa(T.ACENTO, 0.32)
+                                Line:
+                                    rounded_rectangle: (self.x, self.y, self.width, self.height, dp(9))
+                                    width: dp(1.1 if (app.pista_en_practica and app.volumen_pista > 0.40) else 0.75)
+                            Icono:
+                                icono: "alert-outline"
+                                color: T.DESAFINADO
+                                font_size: sp(15)
+                                size_hint: None, None
+                                size: dp(18), dp(18)
+                                pos_hint: {"center_y": .5}
+                            Etiqueta:
+                                id: aviso_vol_prac
+                                text: "Si la guía suena muy alta, el micrófono puede fallar al detectar tus notas (baja el volumen o usa audífonos)."
+                                font_size: sp(11)
+                                bold: app.pista_en_practica and app.volumen_pista > 0.40
+                                color: T.TINTA if (app.pista_en_practica and app.volumen_pista > 0.40) else T.TINTA_SUAVE
+                                lineas: 2
                     # Referencia sonando (solo mientras suena o está en pausa)
                     Bloque:
                         visible: app.reproduciendo_audio or app.audio_pausado

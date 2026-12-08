@@ -1893,6 +1893,7 @@ class WynikApp(MDApp):
     def detener_audio(self):
         if self.reproduciendo_audio:
             self._guia_detenida_en = self.reloj()  # la cola del altavoz y la sala sigue un rato
+        self._detener_pista_simultanea()
         if self.reproductor is not None:
             self.reproductor.detener()
         elif self.sonido_guia:
@@ -1980,7 +1981,47 @@ class WynikApp(MDApp):
         if self.notas_partitura:
             self._mostrar_nota(self.indice_actual)
 
-    # ------------------------------------------------------------------ metrónomo y pista simultánea
+    # ------------------------------------------------------------------ metrónomo y pista (sounddevice)
+    def _obtener_mezclador(self):
+        mezclador = getattr(self, "_mezclador_salida", None)
+        if mezclador is None:
+            from audio.salida import MezcladorSalida
+            mezclador = MezcladorSalida()
+            self._mezclador_salida = mezclador
+        return mezclador
+
+    def _cargar_pista_en_mezclador(self) -> bool:
+        """Sintetiza la guía en memoria (`numpy` de `audio.guia`) y la carga en `MezcladorSalida`."""
+        if not self.notas_partitura:
+            return False
+        timbre = self._timbre_guia()
+        clave = (
+            getattr(self, "nombre_partitura", ""),
+            len(self.notas_partitura),
+            round(float(self.factor_tempo or 1.0), 3),
+            timbre,
+            getattr(self, "convencion_guitarra", "auto"),
+        )
+        mezclador = self._obtener_mezclador()
+        if getattr(self, "_clave_pista_mezclador", None) == clave and mezclador.duracion_pista_s > 0:
+            return True
+        try:
+            from audio.guia import FRECUENCIA_GUIA, sintetizar, sonidos_de_notas
+            factor = max(0.25, float(self.factor_tempo or 1.0))
+            guia = sintetizar(
+                sonidos_de_notas(self.notas_partitura, factor_tempo=factor),
+                FRECUENCIA_GUIA,
+                timbre=timbre,
+                saltar_silencio_inicial=False,
+            )
+            if len(guia.muestras) == 0:
+                return False
+            mezclador.cargar_pista(guia.muestras, guia.frecuencia_muestreo)
+            self._clave_pista_mezclador = clave
+            return True
+        except Exception:
+            return False
+
     def toggle_metronomo(self):
         self.metronomo_activo = not self.metronomo_activo
         if self.metronomo_activo and self.estado_practica == "escuchando":
@@ -1994,59 +2035,41 @@ class WynikApp(MDApp):
             if self.pista_en_practica and self.volumen_pista > 0.01:
                 self._iniciar_pista_simultanea()
             else:
-                self.detener_audio()
+                self._detener_pista_simultanea()
 
     def cambiar_volumen_pista(self, valor: float):
         v = max(0.0, min(1.0, float(valor)))
         self.volumen_pista = round(v, 2)
         self.volumen_audio = self.volumen_pista
-        reproductor = getattr(self, "reproductor", None)
-        if reproductor is not None:
-            reproductor.establecer_volumen(self.volumen_pista)
-            if self.volumen_pista <= 0.01 and reproductor.sonando and self.estado_practica == "escuchando":
-                self.detener_audio()
+        mezclador = getattr(self, "_mezclador_salida", None)
+        if mezclador is not None:
+            mezclador.establecer_volumen_pista(self.volumen_pista)
+            if self.volumen_pista <= 0.01 and mezclador.pista_sonando and self.estado_practica == "escuchando":
+                mezclador.pausar_pista()
             elif (
                 self.volumen_pista > 0.01
                 and self.pista_en_practica
                 and self.estado_practica == "escuchando"
-                and not reproductor.sonando
+                and not mezclador.pista_sonando
             ):
                 self._iniciar_pista_simultanea()
+        reproductor = getattr(self, "reproductor", None)
+        if reproductor is not None:
+            reproductor.establecer_volumen(self.volumen_pista)
 
     def _iniciar_pista_simultanea(self):
         if not self.pista_en_practica or self.volumen_pista <= 0.01:
             return
-        reproductor = getattr(self, "reproductor", None)
-        if reproductor is None:
-            try:
-                self._preparar_audio_guia()
-            except Exception:
-                return
-            reproductor = getattr(self, "reproductor", None)
-        if reproductor is not None:
-            reproductor.establecer_volumen(self.volumen_pista)
-            if not reproductor.sonando:
-                try:
-                    self.toggle_reproduccion_audio()
-                    if getattr(self, "reproductor", None) is not None:
-                        self.reproductor.establecer_volumen(self.volumen_pista)
-                except Exception:
-                    pass
+        if not self._cargar_pista_en_mezclador():
+            return
+        mezclador = self._obtener_mezclador()
+        desde_s = self._tiempo_actual_cascada()
+        mezclador.reproducir_pista(desde_s=desde_s, volumen=self.volumen_pista)
 
-    def _cargar_sonidos_metronomo(self):
-        if getattr(self, "_metronomo_sonidos", None) is not None:
-            return self._metronomo_sonidos
-        try:
-            import tempfile
-            from kivy.core.audio import SoundLoader
-            from servicios.audio_service import generar_clics_metronomo
-            r_fuerte, r_suave = generar_clics_metronomo(tempfile.gettempdir())
-            s_fuerte = SoundLoader.load(r_fuerte)
-            s_suave = SoundLoader.load(r_suave)
-            self._metronomo_sonidos = (s_fuerte, s_suave)
-        except Exception:
-            self._metronomo_sonidos = (None, None)
-        return self._metronomo_sonidos
+    def _detener_pista_simultanea(self):
+        mezclador = getattr(self, "_mezclador_salida", None)
+        if mezclador is not None:
+            mezclador.detener_pista()
 
     def _pulsos_por_compas(self) -> int:
         compas = str(getattr(self, "compas_partitura", "") or "4/4")
@@ -2062,40 +2085,35 @@ class WynikApp(MDApp):
             return
         bpm_base = float(getattr(self, "tempo_partitura", 0) or 100.0)
         bpm_ef = max(30.0, min(240.0, bpm_base * float(self.factor_tempo or 1.0)))
-        intervalo = 60.0 / bpm_ef
-        self._metronomo_pulso_idx = 0
-        self._cargar_sonidos_metronomo()
-        self._tick_metronomo(0.0)
-        self._evento_metronomo = Clock.schedule_interval(self._tick_metronomo, intervalo)
+        mezclador = self._obtener_mezclador()
+        self._metro_visual_seq = 0
+        mezclador.iniciar_metronomo(bpm_ef, pulsos_compas=self._pulsos_por_compas(), volumen=0.88)
+        self._evento_metronomo = Clock.schedule_interval(self._poll_pulso_metronomo, 1.0 / 25.0)
 
     def _detener_metronomo(self):
         ev = getattr(self, "_evento_metronomo", None)
         if ev is not None:
             ev.cancel()
             self._evento_metronomo = None
+        mezclador = getattr(self, "_mezclador_salida", None)
+        if mezclador is not None:
+            mezclador.detener_metronomo()
         self.pulso_metronomo_visual = 0.0
 
-    def _tick_metronomo(self, _dt):
+    def _poll_pulso_metronomo(self, _dt):
         if not self.metronomo_activo or self.estado_practica != "escuchando":
             self._detener_metronomo()
             return False
-        pulsos = self._pulsos_por_compas()
-        es_fuerte = (getattr(self, "_metronomo_pulso_idx", 0) % pulsos) == 0
-        self._metronomo_pulso_idx = (getattr(self, "_metronomo_pulso_idx", 0) + 1) % pulsos
-        s_fuerte, s_suave = self._cargar_sonidos_metronomo()
-        sonido = s_fuerte if es_fuerte else s_suave
-        if sonido is not None:
-            try:
-                if hasattr(sonido, "volume"):
-                    sonido.volume = 0.85 if es_fuerte else 0.58
-                sonido.stop()
-                sonido.play()
-            except Exception:
-                pass
-        from kivy.animation import Animation
-        Animation.cancel_all(self, "pulso_metronomo_visual")
-        self.pulso_metronomo_visual = 1.0 if es_fuerte else 0.65
-        Animation(pulso_metronomo_visual=0.0, d=0.18, t="out_cubic").start(self)
+        mezclador = getattr(self, "_mezclador_salida", None)
+        if mezclador is None:
+            return False
+        seq, es_fuerte = mezclador.consumir_pulso_visual(getattr(self, "_metro_visual_seq", 0))
+        if seq != getattr(self, "_metro_visual_seq", 0):
+            self._metro_visual_seq = seq
+            from kivy.animation import Animation
+            Animation.cancel_all(self, "pulso_metronomo_visual")
+            self.pulso_metronomo_visual = 1.0 if es_fuerte else 0.65
+            Animation(pulso_metronomo_visual=0.0, d=0.18, t="out_cubic").start(self)
         return True
 
     def iniciar_escucha(self):
@@ -2177,6 +2195,7 @@ class WynikApp(MDApp):
 
     def detener_escucha(self):
         self._detener_metronomo()
+        self._detener_pista_simultanea()
         if self.pista_en_practica and self.reproduciendo_audio:
             self.detener_audio()
         self._cancelar_espera_guia()
@@ -2194,6 +2213,7 @@ class WynikApp(MDApp):
             self.iniciar_escucha()
         elif estado == "escuchando":
             self._detener_metronomo()
+            self._detener_pista_simultanea()
             if self.pista_en_practica and self.reproduciendo_audio:
                 self.detener_audio()
             self.controlador.pausar()
@@ -2642,9 +2662,9 @@ class WynikApp(MDApp):
         mano = "derecha" if principal >= 60 else "izquierda"
         dedos = digitacion.digitacion_piano(alturas, mano) if len(alturas) > 1 else None
         mapa_dedos = dict(zip(sorted(set(alturas)), dedos)) if dedos else {}
-        cascada = self._construir_cascada_piano()
+        cascada, tiempo_obj = self._construir_cascada_piano()
         todos_midis = list(alturas)
-        for item in cascada[:4]:
+        for item in cascada[:6]:
             todos_midis.extend(item.get("midis", ()))
         self.modelo_guia = {
             "tipo": "piano",
@@ -2655,13 +2675,18 @@ class WynikApp(MDApp):
             "detectada": None,
             "acierto": None,
             "cascada": cascada,
+            "tiempo_objetivo_s": tiempo_obj,
+            "ventana_s": 2.5,
+            "escuchando": self.estado_practica == "escuchando",
             "modo_espera": not bool(self.seguir_de_largo),
         }
         if len(alturas) > 1:
-            self.texto_guia = (f"Tríada en posición fundamental: dedos {'-'.join(map(str, dedos))} (mano {mano})"
-                               if dedos else "Acorde: teclas marcadas; sin digitación propuesta.")
+            base_guia = (f"Tríada en posición fundamental: dedos {'-'.join(map(str, dedos))} (mano {mano})"
+                         if dedos else "Acorde: teclas marcadas; sin digitación propuesta.")
         else:
-            self.texto_guia = f"Tecla {self._nombre_nota(0, nota['nombre'])} (resaltada)"
+            base_guia = f"Tecla {self._nombre_nota(0, nota['nombre'])} (resaltada)"
+        self._texto_guia_base = base_guia
+        self.texto_guia = base_guia
 
     def _tiempo_actual_cascada(self) -> float:
         factor = max(0.25, float(self.factor_tempo or 1.0))
@@ -2669,70 +2694,85 @@ class WynikApp(MDApp):
         if ctrl is not None and getattr(ctrl, "sesion", None) is not None:
             t_ref = getattr(ctrl, "_tiempo_inicio_escucha", None)
             if t_ref is not None:
-                return max(0.0, (self.reloj() - t_ref) * factor)
+                return max(0.0, self.reloj() - t_ref)
         if self.notas_partitura and 0 <= self.indice_actual < len(self.notas_partitura):
-            return float(self.notas_partitura[self.indice_actual].get("inicio_s", 0.0))
+            return float(self.notas_partitura[self.indice_actual].get("inicio_s", 0.0)) / factor
         return 0.0
 
-    def _construir_cascada_piano(self) -> list[dict]:
-        """Construye la lista de píldoras cayendo para la cascada del piano."""
+    def _construir_cascada_piano(self) -> tuple[list[dict], float]:
+        """Devuelve `(items_cascada, tiempo_objetivo_s)` para la cascada continua a 45 FPS."""
         notas = self.notas_partitura
         if not notas:
-            return []
+            return [], 0.0
         idx = max(0, min(int(self.indice_actual), len(notas) - 1))
         items: list[dict] = []
         if not self.seguir_de_largo:
-            # Modo esperar_nota: próximas 5 notas apiladas bajando paso a paso
-            for paso, k in enumerate(range(idx, min(len(notas), idx + 5))):
+            # Modo esperar_nota: línea de tiempo uniforme (0.55 s por nota) para deslizamiento suave
+            paso_s = 0.55
+            tiempo_obj = idx * paso_s
+            for k in range(max(0, idx - 1), min(len(notas), idx + 8)):
                 n = notas[k]
                 midis = [int(round(m)) for m in (n.get("alturas_midi") or ([n["midi"]] if n.get("midi") is not None else []))]
                 if not midis:
                     continue
                 items.append({
                     "midis": midis,
-                    "y_frac": paso * 0.20,
-                    "dur_frac": 0.15,
-                    "es_actual": paso == 0,
+                    "inicio_s": k * paso_s,
+                    "duracion_s": 0.42,
+                    "es_actual": k == idx,
                 })
-            return items
-        # Modo seguir_tempo: caída continua con ventana de anticipación de 2.5 s
-        ventana_s = 2.5
+            return items, tiempo_obj
+
+        # Modo seguir_tempo: tiempos reales escalados por factor_tempo (ventana 2.5 s)
         factor = max(0.25, float(self.factor_tempo or 1.0))
         t_act = self._tiempo_actual_cascada()
-        for k in range(max(0, idx - 1), min(len(notas), idx + 16)):
+        for k in range(max(0, idx - 2), min(len(notas), idx + 20)):
             n = notas[k]
             ini = float(n.get("inicio_s", 0.0)) / factor
-            dur = max(0.18, float(n.get("duracion_s", 0.45)) / factor)
-            t_rel = ini - (t_act / factor)
-            if t_rel > ventana_s:
+            dur = max(0.20, float(n.get("duracion_s", 0.45)) / factor)
+            if ini - t_act > 3.2:
                 break
-            if t_rel + dur < -0.15:
+            if (ini + dur) < t_act - 0.5:
                 continue
             midis = [int(round(m)) for m in (n.get("alturas_midi") or ([n["midi"]] if n.get("midi") is not None else []))]
             if not midis:
                 continue
             items.append({
                 "midis": midis,
-                "y_frac": t_rel / ventana_s,
-                "dur_frac": min(0.42, max(0.10, dur / ventana_s)),
+                "inicio_s": ini,
+                "duracion_s": dur,
                 "es_actual": k == idx,
             })
-        return items
+        return items, t_act
 
     def _actualizar_cascada_piano_en_vivo(self):
-        cascada = self._construir_cascada_piano()
+        cascada, tiempo_obj = self._construir_cascada_piano()
         modelo = dict(self.modelo_guia)
         modelo["cascada"] = cascada
+        modelo["tiempo_objetivo_s"] = tiempo_obj
+        modelo["ventana_s"] = 2.5
+        modelo["escuchando"] = self.estado_practica == "escuchando"
         modelo["modo_espera"] = not bool(self.seguir_de_largo)
         self.modelo_guia = modelo
 
     def _marcar_detectada_en_teclado(self, midi):
         if self.modelo_guia.get("tipo") != "piano" or midi is None:
             return
+        m_int = int(midi)
         modelo = dict(self.modelo_guia)
-        modelo["detectada"] = int(midi)
-        modelo["acierto"] = int(midi) == modelo.get("principal")
+        modelo["detectada"] = m_int
+        modelo["acierto"] = m_int == modelo.get("principal")
         self.modelo_guia = modelo
+        # Si la nota oída está fuera del tramo visible, mostrarla en el pie debajo del teclado
+        rango = modelo.get("rango", (48, 71))
+        base = getattr(self, "_texto_guia_base", "") or self.texto_guia.split(" · Oído:")[0]
+        if m_int < int(rango[0]) or m_int > int(rango[1]):
+            from nucleo.musica import Altura
+            alt = Altura.desde_midi(m_int)
+            nom = alt.nombre_solfeo if self.notacion_solfeo else alt.nombre
+            self.texto_guia = f"{base} · Oído: {nom} (fuera de este tramo)"
+        else:
+            self.texto_guia = base
 
     # =========================================================================
     #  Progreso

@@ -17,9 +17,21 @@ aplicación a partir de la altura sonora y de la afinación configurada).
 """
 
 import math
+import time
 
 from kivy.animation import Animation
-from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
+from kivy.clock import Clock
+from kivy.graphics import (
+    Color,
+    Ellipse,
+    Line,
+    Rectangle,
+    RoundedRectangle,
+    StencilPop,
+    StencilPush,
+    StencilUnUse,
+    StencilUse,
+)
 from kivy.metrics import dp
 from kivy.properties import BooleanProperty, DictProperty, NumericProperty
 from kivy.uix.widget import Widget
@@ -59,31 +71,95 @@ class GuiaInstrumentoWidget(Widget):
     solfeo = BooleanProperty(False)
     energia_cuerda = NumericProperty(0.0)
     destello_acierto = NumericProperty(0.0)
-    paso_cascada = NumericProperty(0.0)
+    tiempo_visual = NumericProperty(0.0)
 
     def __init__(self, **kwargs):
+        self._evento_cascada = None
+        self._ancla_tiempo_s = 0.0
+        self._ancla_reloj = None
+        self._tiempo_objetivo_s = 0.0
+        self._cascada_iniciada = False
         super().__init__(**kwargs)
         self.bind(
             pos=self.redibujar,
             size=self.redibujar,
-            modelo=self.redibujar,
+            modelo=self._al_cambiar_modelo,
             solfeo=self.redibujar,
             energia_cuerda=self.redibujar,
             destello_acierto=self.redibujar,
-            paso_cascada=self.redibujar,
+            tiempo_visual=self.redibujar,
+            parent=self._gestionar_cascada,
         )
 
+    def _al_cambiar_modelo(self, *args):
+        modelo = self.modelo or {}
+        if modelo.get("tipo") == "piano":
+            objetivo = float(modelo.get("tiempo_objetivo_s", 0.0))
+            escuchando = bool(modelo.get("escuchando", False))
+            modo_espera = bool(modelo.get("modo_espera", False))
+            if not self._cascada_iniciada or abs(objetivo - self.tiempo_visual) > 4.0:
+                self._cascada_iniciada = True
+                self.tiempo_visual = objetivo
+            self._tiempo_objetivo_s = objetivo
+            if not modo_espera and escuchando:
+                self._ancla_tiempo_s = objetivo
+                self._ancla_reloj = time.monotonic()
+            else:
+                self._ancla_reloj = None
+            self._gestionar_cascada()
+        else:
+            self._cascada_iniciada = False
+            self._ancla_reloj = None
+            self._detener_cascada()
+        self.redibujar()
+
+    def _gestionar_cascada(self, *args):
+        modelo = self.modelo or {}
+        es_piano = modelo.get("tipo") == "piano" and self.parent is not None
+        necesita_tick = es_piano and (
+            (not bool(modelo.get("modo_espera", False)) and bool(modelo.get("escuchando", False)))
+            or abs(self._tiempo_objetivo_s - float(self.tiempo_visual)) > 0.004
+        )
+        if necesita_tick:
+            if self._evento_cascada is None:
+                self._evento_cascada = Clock.schedule_interval(self._tick_cascada, 1.0 / 45.0)
+        else:
+            self._detener_cascada()
+
+    def _detener_cascada(self):
+        if self._evento_cascada is not None:
+            self._evento_cascada.cancel()
+            self._evento_cascada = None
+
+    def _tick_cascada(self, dt):
+        modelo = self.modelo or {}
+        if modelo.get("tipo") != "piano" or self.parent is None:
+            self._detener_cascada()
+            return False
+        modo_espera = bool(modelo.get("modo_espera", False))
+        escuchando = bool(modelo.get("escuchando", False))
+        if not modo_espera and escuchando and self._ancla_reloj is not None:
+            # Caída continua real a 45 FPS sincronizada al reloj de la sesión
+            self.tiempo_visual = self._ancla_tiempo_s + (time.monotonic() - self._ancla_reloj)
+            return True
+        # En esperar_nota: interpolación suave de todas las barras bajando hacia la nota actual
+        diff = self._tiempo_objetivo_s - float(self.tiempo_visual)
+        if abs(diff) <= 0.004:
+            self.tiempo_visual = self._tiempo_objetivo_s
+            self._detener_cascada()
+            return False
+        paso = min(1.0, max(0.16, dt * 11.0))
+        self.tiempo_visual = float(self.tiempo_visual) + diff * paso
+        return True
+
     def pulsar_cuerda(self, es_acierto: bool = False):
-        """Dispara vibración/destello en la cuerda activa o deslizamiento suave de la cascada de piano."""
-        Animation.cancel_all(self, "energia_cuerda", "destello_acierto", "paso_cascada")
+        """Dispara vibración/destello en la cuerda activa o impacto luminoso en el teclado."""
+        Animation.cancel_all(self, "energia_cuerda", "destello_acierto")
         self.energia_cuerda = 1.0
         Animation(energia_cuerda=0.0, d=0.38, t="out_cubic").start(self)
         if es_acierto:
             self.destello_acierto = 1.0
             Animation(destello_acierto=0.0, d=0.42, t="out_cubic").start(self)
-            if self.modelo.get("tipo") == "piano":
-                self.paso_cascada = 1.0
-                Animation(paso_cascada=0.0, d=0.22, t="out_cubic").start(self)
 
     @staticmethod
     def _dibujar_orbe_turquesa(x: float, y: float, radio: float, energia: float = 0.0, acierto: float = 0.0):
@@ -362,7 +438,7 @@ class GuiaInstrumentoWidget(Widget):
                     dibujo.texto(str(dedos[i]), x, y, tam, tema.SOBRE_PRIMARIO, negrita=True)
 
     # ------------------------------------------------------------------------------------
-    #  Piano (teclado glossy + cascada de notas estilo Synthesia cayendo desde arriba)
+    #  Piano (teclado glossy + cascada continua estilo tutorial con Stencil)
     # ------------------------------------------------------------------------------------
     def _teclado(self, modelo):
         inicial, final = modelo.get("rango", (48, 71))
@@ -371,29 +447,29 @@ class GuiaInstrumentoWidget(Widget):
         detectada = modelo.get("detectada")
         acierto = modelo.get("acierto")
         cascada = list(modelo.get("cascada") or [])
-        modo_espera = bool(modelo.get("modo_espera", False))
+        ventana_s = max(0.8, float(modelo.get("ventana_s", 2.5)))
+        t_vis = float(self.tiempo_visual)
         blancas = [m for m in range(int(inicial), int(final) + 1) if not es_tecla_negra(m)]
         if not blancas:
             return
 
         energia = max(0.0, min(1.0, float(self.energia_cuerda)))
         destello = max(0.0, min(1.0, float(self.destello_acierto)))
-        paso_desl = float(self.paso_cascada) if modo_espera else 0.0
 
-        # Geometría dividida: área superior de cascada (~44 %) + teclado glossy inferior (~56 %)
+        # Geometría dividida: área superior de cascada (~48 %) + teclado glossy inferior (~52 %)
         margen_x = dp(10)
-        margen_y = dp(8)
+        margen_y = dp(6)
         ancho = min((self.width - 2 * margen_x) / len(blancas), dp(42))
         ancho_total = ancho * len(blancas)
         izquierda = self.center_x - ancho_total / 2.0
-        alto_disp = max(dp(70), self.height - 2 * margen_y)
-        tiene_cascada = alto_disp >= dp(105)
-        alto_teclado = min(alto_disp * (0.54 if tiene_cascada else 0.88), ancho * 4.2)
+        alto_disp = max(dp(72), self.height - 2 * margen_y)
+        tiene_cascada = alto_disp >= dp(100)
+        alto_teclado = min(alto_disp * (0.50 if tiene_cascada else 0.88), ancho * 4.0)
         abajo = self.y + margen_y
         arriba = abajo + alto_teclado
-        y_casc_base = arriba + dp(3)
+        y_casc_base = arriba + dp(2)
         alto_cascada = max(0.0, (self.top - margen_y) - y_casc_base)
-        tam = max(dp(8.5), min(dp(12.5), ancho * 0.44))
+        tam = max(dp(8.5), min(dp(12.0), ancho * 0.44))
 
         # Posiciones horizontales exactas de teclas blancas y negras
         x_blanca = {midi: izquierda + i * ancho for i, midi in enumerate(blancas)}
@@ -411,9 +487,11 @@ class GuiaInstrumentoWidget(Widget):
                 return x_negra[midi], ancho_negra, True
             return None
 
-        # 1. Área de cascada (estilo Synthesia) encima del teclado
+        teclas_impacto = set()
+
+        # 1. Área de cascada (recortada con Stencil arriba y justo en la línea del teclado)
         if tiene_cascada and alto_cascada > dp(22):
-            tex_carril = textura_degradado((0.055, 0.255, 0.315, 0.14), (0.071, 0.710, 0.796, 0.06), "vertical")
+            tex_carril = textura_degradado((0.045, 0.220, 0.285, 0.16), (0.071, 0.710, 0.796, 0.05), "vertical")
             if tex_carril is not None:
                 Color(1.0, 1.0, 1.0, 1.0)
                 RoundedRectangle(
@@ -423,88 +501,120 @@ class GuiaInstrumentoWidget(Widget):
                     texture=tex_carril,
                 )
             else:
-                Color(0.06, 0.28, 0.34, 0.10)
+                Color(0.05, 0.24, 0.30, 0.12)
                 RoundedRectangle(
                     pos=(izquierda, y_casc_base),
                     size=(ancho_total, alto_cascada),
                     radius=[dp(10), dp(10), dp(2), dp(2)],
                 )
-            # Guías verticales sutiles por octava/tecla
-            for midi, xb in x_blanca.items():
-                Color(1.0, 1.0, 1.0, 0.24 if midi % 12 == 0 else 0.09)
-                Line(points=[xb, y_casc_base, xb, y_casc_base + alto_cascada], width=dp(0.8))
 
-            # Píldoras cayendo alineadas con su tecla
+            StencilPush()
+            RoundedRectangle(
+                pos=(izquierda, y_casc_base),
+                size=(ancho_total, alto_cascada),
+                radius=[dp(10), dp(10), 0, 0],
+            )
+            StencilUse()
+
+            # Líneas verticales muy sutiles en cada Do para ubicar las octavas
+            for midi, xb in x_blanca.items():
+                if midi % 12 == 0:
+                    Color(1.0, 1.0, 1.0, 0.34)
+                    Line(points=[xb, y_casc_base, xb, y_casc_base + alto_cascada], width=dp(1.0))
+
+            px_por_seg = alto_cascada / ventana_s
             for item in cascada:
-                y_frac = float(item.get("y_frac", 0.0)) + (paso_desl * 0.20 if modo_espera else 0.0)
-                dur_frac = max(0.09, min(0.45, float(item.get("dur_frac", 0.16))))
-                if y_frac > 1.05 or (y_frac + dur_frac) < -0.05:
+                ini_s = float(item.get("inicio_s", 0.0))
+                dur_s = max(0.18, float(item.get("duracion_s", 0.45)))
+                t_rel = ini_s - t_vis
+                if t_rel > ventana_s + 0.15 or (t_rel + dur_s) < -0.15:
                     continue
                 es_act = bool(item.get("es_actual", False))
-                y_inf = y_casc_base + max(0.0, y_frac) * alto_cascada
-                h_pild = max(dp(16), dur_frac * alto_cascada)
-                if y_inf + h_pild > y_casc_base + alto_cascada:
-                    h_pild = max(dp(10), (y_casc_base + alto_cascada) - y_inf)
-                if h_pild < dp(8):
-                    continue
+                y_inf = y_casc_base + t_rel * px_por_seg
+                h_barra = max(dp(18), dur_s * px_por_seg)
+                tocando = (t_rel <= 0.08) and (t_rel + dur_s >= -0.05)
+
                 for midi in item.get("midis", ()):
-                    col = columna_midi(int(midi))
+                    m_int = int(midi)
+                    col = columna_midi(m_int)
                     if col is None:
                         continue
+                    if tocando or es_act:
+                        teclas_impacto.add(m_int)
                     cx, cw, es_neg = col
                     px = cx + dp(1.5)
                     pw = max(dp(8), cw - dp(3.0))
-                    r_pild = min(dp(8), pw / 2.0, h_pild / 2.0)
-                    # Color vibrante: esmeralda al acertar, cian/turquesa en la nota actual, aqua suave en próximas
+                    r_pild = min(dp(8), pw / 2.0, h_barra / 2.0)
+
                     if es_act and destello > 0.2:
                         c_pild = tema.ESMERALDA
-                    elif es_act:
+                    elif es_act or tocando:
                         c_pild = tema.PRIMARIO_TURQUESA if not es_neg else tema.PRIMARIO_AQUA
                     else:
-                        c_pild = tema.con_alfa(tema.PRIMARIO_AQUA if not es_neg else tema.PRIMARIO, 0.72)
-                    # Halo suave si está llegando a la línea del teclado
-                    if y_frac <= 0.14 or es_act:
-                        Color(*tema.con_alfa(c_pild, 0.28 + 0.22 * energia))
+                        c_pild = tema.con_alfa(tema.PRIMARIO_AQUA if not es_neg else tema.PRIMARIO, 0.78)
+
+                    # Halo luminoso cuando la barra está tocando la tecla
+                    if tocando or es_act:
+                        Color(*tema.con_alfa(c_pild, 0.30 + 0.24 * energia))
                         RoundedRectangle(
                             pos=(px - dp(2), y_inf - dp(2)),
-                            size=(pw + dp(4), h_pild + dp(4)),
+                            size=(pw + dp(4), h_barra + dp(4)),
                             radius=[r_pild + dp(2)],
                         )
                     Color(*c_pild)
-                    RoundedRectangle(pos=(px, y_inf), size=(pw, h_pild), radius=[r_pild])
-                    # Reflejo especular superior de la píldora
-                    Color(1.0, 1.0, 1.0, 0.38)
+                    RoundedRectangle(pos=(px, y_inf), size=(pw, h_barra), radius=[r_pild])
+                    # Brillo especular vertical/superior de cristal
+                    Color(1.0, 1.0, 1.0, 0.34)
                     RoundedRectangle(
-                        pos=(px + dp(1.5), y_inf + h_pild * 0.54),
-                        size=(max(dp(2), pw - dp(3.0)), max(dp(2), h_pild * 0.36)),
-                        radius=[max(dp(1), r_pild - dp(1))],
+                        pos=(px + dp(1.5), y_inf + dp(2)),
+                        size=(max(dp(2), pw * 0.32), max(dp(4), h_barra - dp(4))),
+                        radius=[max(dp(1), r_pild * 0.5)],
                     )
-                    # Nombre de la nota dentro de la píldora
-                    if h_pild >= dp(14) and pw >= dp(14):
+                    # Nombre de la nota centrado dentro de la barra (visible dentro del carril)
+                    y_centro = max(y_casc_base + dp(9), min(y_casc_base + alto_cascada - dp(9), y_inf + h_barra / 2.0))
+                    if pw >= dp(14) and (y_inf + h_barra) > y_casc_base + dp(12):
                         dibujo.texto(
-                            _nombre(int(midi), self.solfeo, octava=False),
+                            _nombre(m_int, self.solfeo, octava=False),
                             px + pw / 2.0,
-                            y_inf + h_pild / 2.0,
-                            max(dp(8), min(dp(11), pw * 0.48)),
+                            y_centro,
+                            max(dp(8), min(dp(11), pw * 0.46)),
                             tema.SOBRE_PRIMARIO,
                             negrita=True,
                         )
 
-            # Línea luminosa de contacto encima del teclado + destello al golpear
+            StencilUnUse()
+            RoundedRectangle(
+                pos=(izquierda, y_casc_base),
+                size=(ancho_total, alto_cascada),
+                radius=[dp(10), dp(10), 0, 0],
+            )
+            StencilPop()
+
+            # Línea luminosa de contacto + destello de impacto justo en cada tecla activa
             c_linea = tema.ESMERALDA if destello > 0.2 else tema.PRIMARIO_TURQUESA
-            Color(*tema.con_alfa(c_linea, 0.32 + 0.45 * energia))
-            Rectangle(pos=(izquierda, y_casc_base - dp(1.5)), size=(ancho_total, dp(4.5)))
+            Color(*tema.con_alfa(c_linea, 0.28 + 0.35 * energia))
+            Rectangle(pos=(izquierda, y_casc_base - dp(1.5)), size=(ancho_total, dp(4.0)))
             Color(*tema.con_alfa(c_linea, 0.85))
-            Line(points=[izquierda, y_casc_base, izquierda + ancho_total, y_casc_base], width=dp(1.6))
+            Line(points=[izquierda, y_casc_base, izquierda + ancho_total, y_casc_base], width=dp(1.5))
+            for m_imp in teclas_impacto | teclas:
+                col = columna_midi(m_imp)
+                if col is None:
+                    continue
+                cx, cw, _ = col
+                r_imp = max(dp(10), cw * 0.72) * (1.0 + 0.22 * energia)
+                Color(*tema.con_alfa(c_linea, 0.45 + 0.35 * energia))
+                Ellipse(pos=(cx + cw / 2.0 - r_imp, y_casc_base - dp(5)), size=(r_imp * 2.0, dp(11)))
+                Color(1.0, 1.0, 1.0, 0.75)
+                Ellipse(pos=(cx + cw / 2.0 - r_imp * 0.45, y_casc_base - dp(2.5)), size=(r_imp * 0.9, dp(5.5)))
 
         # 2. Teclas blancas con brillo/relieve y etiqueta de cada nota
         tex_blanca = textura_degradado((1.0, 1.0, 1.0, 1.0), (0.918, 0.960, 0.976, 1.0), "vertical")
         for midi in blancas:
             x = x_blanca[midi]
-            esperada = midi in teclas
+            esperada = midi in teclas or midi in teclas_impacto
             if esperada:
                 c_obj = tema.ESMERALDA if destello > 0.2 else tema.PRIMARIO_TURQUESA
-                Color(*tema.con_alfa(c_obj, 0.34 + 0.28 * energia))
+                Color(*tema.con_alfa(c_obj, 0.36 + 0.28 * energia))
                 RoundedRectangle(
                     pos=(x - dp(2.5), abajo - dp(2.5)),
                     size=(ancho + dp(5), alto_teclado + dp(5)),
@@ -519,7 +629,6 @@ class GuiaInstrumentoWidget(Widget):
                     Color(*c_obj)
                     RoundedRectangle(pos=(x + dp(0.6), abajo), size=(ancho - dp(1.2), alto_teclado),
                                      radius=[0, 0, dp(5), dp(5)])
-                # Brillo especular en la tecla iluminada
                 Color(1.0, 1.0, 1.0, 0.34)
                 RoundedRectangle(pos=(x + dp(2), abajo + alto_teclado * 0.56),
                                  size=(max(dp(2), ancho - dp(4)), alto_teclado * 0.38), radius=[dp(3)])
@@ -532,13 +641,11 @@ class GuiaInstrumentoWidget(Widget):
                     Color(*tema.SOBRE_PRIMARIO)
                     RoundedRectangle(pos=(x + dp(0.6), abajo), size=(ancho - dp(1.2), alto_teclado),
                                      radius=[0, 0, dp(5), dp(5)])
-                # Relieve inferior sutil
                 Color(0.76, 0.86, 0.90, 0.55)
                 RoundedRectangle(pos=(x + dp(1), abajo), size=(ancho - dp(2), dp(3.5)), radius=[0, 0, dp(4), dp(4)])
             Color(*(tema.PRIMARIO if esperada else tema.con_alfa(dibujo.TINTA, 0.34)))
             Line(rounded_rectangle=(x + dp(0.6), abajo, ancho - dp(1.2), alto_teclado, dp(4)),
                  width=dp(1.2) if esperada else dp(0.75))
-            # Etiqueta de nota en cada tecla blanca
             etq = _nombre(midi, self.solfeo, octava=(midi % 12 == 0 or esperada))
             if esperada:
                 dibujo.texto(etq, x + ancho / 2.0, abajo + dp(12), tam, tema.SOBRE_PRIMARIO, negrita=True)
@@ -549,7 +656,7 @@ class GuiaInstrumentoWidget(Widget):
         # 3. Teclas negras con relieve brillante
         tex_negra = textura_degradado((0.16, 0.24, 0.28, 1.0), (0.04, 0.09, 0.12, 1.0), "vertical")
         for midi, x in x_negra.items():
-            esperada = midi in teclas
+            esperada = midi in teclas or midi in teclas_impacto
             yn = arriba - alto_negra
             if esperada:
                 c_obj = tema.ESMERALDA if destello > 0.2 else tema.PRIMARIO_TURQUESA
@@ -590,13 +697,11 @@ class GuiaInstrumentoWidget(Widget):
             if datos:
                 x, y, w, h = datos
                 dibujo.texto(str(dedo), x + w / 2.0, abajo + dp(24), tam, tema.SOBRE_PRIMARIO, negrita=True)
+        # Si la tecla oída está dentro del tramo visible se resalta su borde; fuera de tramo va en `texto_guia`
         if detectada is not None:
             datos = caja(int(detectada))
-            color = dibujo.CORRECTO if acierto else dibujo.INCORRECTO
             if datos:
+                color = dibujo.CORRECTO if acierto else dibujo.INCORRECTO
                 x, y, w, h = datos
                 Color(*color)
                 Line(rounded_rectangle=(x + dp(2), y + dp(2), w - dp(4), h - dp(4), dp(3)), width=dp(2.2))
-            else:
-                dibujo.texto(f"Oído: {_nombre(int(detectada), self.solfeo)} (fuera de este tramo)",
-                             self.center_x, arriba + dp(12), tam, color)
