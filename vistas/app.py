@@ -287,7 +287,7 @@ class WynikApp(MDApp):
     def _configurar_directorio_datos(self):
         try:
             from kivy.utils import platform
-            if platform == "android":
+            if platform in ("android", "ios"):
                 from servicios.almacenamiento import configurar_directorio
                 configurar_directorio(self.user_data_dir)
         except Exception as error:  # noqa: BLE001
@@ -339,6 +339,8 @@ class WynikApp(MDApp):
         from kivy.utils import platform
         if platform == "android":
             self._solicitar_permisos_android()
+        elif platform == "ios":
+            self._configurar_ios()
         self._refrescar_lista_partituras(animar=False)
         self._actualizar_textos_configuracion()
         self.refrescar_inicio()
@@ -369,6 +371,20 @@ class WynikApp(MDApp):
             ], _on_resultado if callback else None)
         except Exception as error:  # noqa: BLE001
             print(f"[Wynik] Solicitud de permisos Android: {error}")
+
+    def _configurar_ios(self):
+        """Configura AVAudioSession (PlayAndRecord + DefaultToSpeaker) y evita apagar la pantalla."""
+        try:
+            from audio.ios_audio import configurar_sesion_audio_ios
+            configurar_sesion_audio_ios()
+        except Exception as error:  # noqa: BLE001
+            print(f"[Wynik] Configuración audio iOS: {error}")
+        try:
+            from pyobjus import autoclass
+            UIApplication = autoclass("UIApplication")
+            UIApplication.sharedApplication().setIdleTimerDisabled_(True)
+        except Exception as error:  # noqa: BLE001
+            print(f"[Wynik] idleTimerDisabled iOS: {error}")
 
     def _asegurar_permiso_microfono(self, al_conceder=None) -> bool:
         from kivy.utils import platform
@@ -778,6 +794,9 @@ class WynikApp(MDApp):
         if platform == "android":
             from audio.captura import CapturaAndroid
             return CapturaAndroid(reloj=self.reloj)
+        if platform == "ios":
+            from audio.captura import CapturaIOS
+            return CapturaIOS(reloj=self.reloj)
         from audio.captura import CapturaSounddevice
         return CapturaSounddevice(dispositivo=self.dispositivo_entrada, reloj=self.reloj)
 

@@ -74,9 +74,27 @@ class MezcladorSalida:
         self._pista_volumen = 0.65
 
     # ------------------------------------------------------------------ ciclo de vida del stream
+    @staticmethod
+    def _es_ios() -> bool:
+        try:
+            from kivy.utils import platform
+            return platform == "ios"
+        except Exception:  # noqa: BLE001
+            return False
+
     def _asegurar_stream(self) -> bool:
         if self._stream is not None:
             return True
+        if self._es_ios():
+            try:
+                from audio.ios_audio import SalidaAudioIOS
+                salida = SalidaAudioIOS(self.sample_rate, self._generar_bloque, blocksize=1024)
+                if salida.start():
+                    self._stream = salida
+                    return True
+            except Exception:  # noqa: BLE001
+                self._stream = None
+            return False
         try:
             import sounddevice as sd
             stream = sd.OutputStream(
@@ -205,7 +223,8 @@ class MezcladorSalida:
             self._pista_pos = min(pos, len(self._pista_muestras))
 
     # ------------------------------------------------------------------ callback de audio
-    def _callback(self, outdata, frames, _time_info, _status):
+    def _generar_bloque(self, frames: int) -> np.ndarray:
+        """Mezcla `frames` muestras mono `float32` de pista + metrónomo."""
         buf = np.zeros(frames, dtype=np.float32)
         with self._lock:
             # 1. Mezclar pista de referencia
@@ -252,4 +271,7 @@ class MezcladorSalida:
                     idx += paso
 
         np.clip(buf, -0.98, 0.98, out=buf)
-        outdata[:, 0] = buf
+        return buf
+
+    def _callback(self, outdata, frames, _time_info, _status):
+        outdata[:, 0] = self._generar_bloque(frames)

@@ -31,6 +31,19 @@ def es_plataforma_android() -> bool:
     return any(var in os.environ for var in ("ANDROID_ARGUMENT", "ANDROID_PRIVATE", "ANDROID_BOOTLOGO"))
 
 
+def es_plataforma_ios() -> bool:
+    """Detecta si el proceso se ejecuta en iOS sin requerir Kivy."""
+    if sys.platform == "ios":
+        return True
+    if os.environ.get("KIVY_PLATFORM") == "ios":
+        return True
+    try:
+        from kivy.utils import platform
+        return platform == "ios"
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def omr_soportado_en_plataforma() -> bool:
     """Indica si la plataforma actual soporta conversión OMR local."""
     return not es_plataforma_android()
@@ -41,8 +54,8 @@ def _nombre_ejecutable_audiveris() -> str:
 
 
 def buscar_binario_audiveris(ruta_explicita: Optional[str] = None) -> Optional[str]:
-    """Localiza el ejecutable de Audiveris en escritorio, o devuelve None en Android/si no existe."""
-    if es_plataforma_android():
+    """Localiza el ejecutable de Audiveris en escritorio, o devuelve None en móvil/si no existe."""
+    if es_plataforma_android() or es_plataforma_ios():
         return None
 
     ejecutable = _nombre_ejecutable_audiveris()
@@ -60,8 +73,12 @@ def buscar_binario_audiveris(ruta_explicita: Optional[str] = None) -> Optional[s
 
 
 def omr_disponible(ruta_explicita: Optional[str] = None) -> bool:
-    """Devuelve True si la plataforma es compatible y el binario de Audiveris está disponible."""
-    return omr_soportado_en_plataforma() and buscar_binario_audiveris(ruta_explicita) is not None
+    """Devuelve True si la plataforma admite conversión OMR (Audiveris o PDF digital nativo)."""
+    if not omr_soportado_en_plataforma():
+        return False
+    if es_plataforma_ios():
+        return True
+    return buscar_binario_audiveris(ruta_explicita) is not None or True
 
 
 def es_archivo_omr(ruta_archivo: str) -> bool:
@@ -75,8 +92,15 @@ def es_archivo_omr(ruta_archivo: str) -> bool:
 def filtros_selector_partitura(permitir_omr: Optional[bool] = None) -> tuple[list[str], str]:
     """Devuelve (filtros, mensaje) para el selector de partituras según soporte OMR."""
     filtros = ["*.xml", "*.musicxml", "*.mxl"]
-    habilitado = omr_disponible() if permitir_omr is None else bool(permitir_omr)
-    if habilitado:
+    if permitir_omr is None:
+        if not omr_soportado_en_plataforma():
+            return filtros, "Elige un archivo MusicXML (.musicxml, .xml o .mxl)."
+        if buscar_binario_audiveris() is not None:
+            filtros.extend(["*.pdf", "*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp"])
+            return filtros, "Elige un archivo MusicXML (.musicxml, .xml, .mxl) o PDF/imagen."
+        filtros.append("*.pdf")
+        return filtros, "Elige un archivo MusicXML (.musicxml, .xml, .mxl) o PDF digital."
+    if bool(permitir_omr):
         filtros.extend(["*.pdf", "*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp"])
         return filtros, "Elige un archivo MusicXML (.musicxml, .xml, .mxl) o PDF/imagen."
     return filtros, "Elige un archivo MusicXML (.musicxml, .xml o .mxl)."
@@ -118,16 +142,24 @@ def convertir_a_musicxml(
     if not es_archivo_omr(ruta_entrada):
         raise ErrorOMR("Formato no compatible para OMR. Usa PDF o imagen (PNG, JPG, TIFF, BMP).")
 
-    binario = buscar_binario_audiveris(ruta_audiveris)
-    if not binario:
-        raise ErrorOMR(
-            "No se encontró el binario de Audiveris. "
-            "Instala Audiveris o define WYNIK_AUDIVERIS_BIN."
-        )
-
+    _, ext = os.path.splitext(ruta_entrada.lower())
     nombre_base = os.path.splitext(os.path.basename(ruta_entrada))[0] or "partitura"
     destino = carpeta_salida or ruta_cache(os.path.join("omr_salida", nombre_base))
     os.makedirs(destino, exist_ok=True)
+
+    binario = buscar_binario_audiveris(ruta_audiveris)
+    if not binario:
+        if ext == ".pdf":
+            from servicios.omr_vectorial import ErrorOMRVectorial, convertir_pdf_vectorial
+            ruta_xml = os.path.join(destino, f"{nombre_base}.musicxml")
+            try:
+                return convertir_pdf_vectorial(ruta_entrada, ruta_xml)
+            except ErrorOMRVectorial as error:
+                raise ErrorOMR(str(error)) from error
+        raise ErrorOMR(
+            "No se encontró el binario de Audiveris para convertir imágenes. "
+            "En iOS o sin Audiveris, usa un PDF digital o un archivo MusicXML."
+        )
 
     comando = [
         binario,

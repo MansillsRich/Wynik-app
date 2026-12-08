@@ -11,15 +11,15 @@ Los colores de evaluación (acierto, desafinada, error, sin evaluar) van siempre
 un símbolo: el color nunca es la única señal.
 """
 
-import os as _os
+from pathlib import Path as _Path
 
 # ------------------------------------------------------------------------------ assets glossy
-_ASSETS_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "assets")
+_ASSETS_DIR = _Path(__file__).resolve().parent / "assets"
 
 
 def _asset(nombre: str) -> str:
-    ruta = _os.path.join(_ASSETS_DIR, nombre)
-    return ruta if _os.path.isfile(ruta) else ""
+    ruta = _ASSETS_DIR / nombre
+    return str(ruta) if ruta.is_file() else ""
 
 
 FONDO_AERO_PATH = _asset("fondo_aero.jpg")

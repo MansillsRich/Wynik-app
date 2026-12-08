@@ -339,6 +339,72 @@ class CapturaAndroid(CapturaBase):
         return self._activo and self._record is not None
 
 
+class CapturaIOS(CapturaBase):
+    """Micrófono en iOS usando `AVAudioSession` (`PlayAndRecord` + `DefaultToSpeaker`) y
+    `audiostream` (CoreAudio) con respaldo seguro si no hay backend disponible."""
+
+    def __init__(self, frecuencia_muestreo: Optional[float] = None, **kwargs):
+        super().__init__(**kwargs)
+        self.frecuencia_solicitada = int(frecuencia_muestreo or 44100)
+        self.nombre_dispositivo: Optional[str] = "Micrófono iOS"
+        self._mic = None
+        self._activo = False
+
+    @staticmethod
+    def _configurar_sesion_audio() -> None:
+        from audio.ios_audio import configurar_sesion_audio_ios
+        configurar_sesion_audio_ios()
+
+    def abrir(self) -> None:
+        try:
+            self._configurar_sesion_audio()
+            from audiostream import get_input
+
+            def _al_recibir(buf):
+                if not self._activo or not buf:
+                    return
+                try:
+                    i16 = np.frombuffer(buf, dtype=np.int16)
+                    if len(i16):
+                        f32 = i16.astype(np.float32) / 32768.0
+                        self._callback(f32, len(f32), None, None)
+                except Exception as err:  # noqa: BLE001
+                    self.estadisticas.errores.append(f"Lectura iOS: {err}")
+
+            mic = get_input(
+                callback=_al_recibir,
+                source="mic",
+                rate=self.frecuencia_solicitada,
+                channels=1,
+                buffersize=self.tam_bloque,
+            )
+            self.frecuencia_muestreo = float(
+                getattr(mic, "rate", self.frecuencia_solicitada) or self.frecuencia_solicitada
+            )
+            self.reiniciar_indices()
+            self._mic = mic
+            self._activo = True
+            mic.start()
+        except Exception as error:  # noqa: BLE001
+            self._mic = None
+            self._activo = False
+            self.estadisticas.errores.append(f"{type(error).__name__}: {error}")
+            raise MicrofonoNoDisponibleError(f"No se pudo abrir el micrófono iOS ({error}).") from error
+
+    def cerrar(self) -> None:
+        self._activo = False
+        mic, self._mic = self._mic, None
+        if mic is not None:
+            try:
+                mic.stop()
+            except Exception as error:  # noqa: BLE001
+                self.estadisticas.errores.append(f"Cerrar iOS: {error}")
+
+    @property
+    def activa(self) -> bool:
+        return self._activo and self._mic is not None
+
+
 def dispositivos_de_entrada(modulo_sounddevice=None) -> List[dict]:
     """Dispositivos con canales de entrada: índice, nombre, frecuencia y si es el
     predeterminado. Lista vacía si el sistema de audio no está disponible."""
@@ -346,6 +412,9 @@ def dispositivos_de_entrada(modulo_sounddevice=None) -> List[dict]:
         from kivy.utils import platform
         if platform == "android":
             return [{"indice": 0, "nombre": "Micrófono Android", "frecuencia": 44100.0,
+                     "predeterminado": True}]
+        if platform == "ios":
+            return [{"indice": 0, "nombre": "Micrófono iOS", "frecuencia": 44100.0,
                      "predeterminado": True}]
     except Exception:  # noqa: BLE001
         pass

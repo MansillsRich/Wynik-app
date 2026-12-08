@@ -234,6 +234,92 @@ def _abrir_selector_android(callback_ruta_seleccionada: Callable[[Optional[str]]
         return False
 
 
+def _abrir_selector_ios(callback_ruta_seleccionada: Callable[[Optional[str]], None]) -> bool:
+    """Abre el selector nativo de archivos de iOS (UIDocumentPickerViewController) vía pyobjus."""
+    try:
+        import shutil
+        from kivy.clock import Clock
+        from kivymd.app import MDApp
+        from pyobjus import autoclass, objc_str, protocol
+
+        UIApplication = autoclass("UIApplication")
+        UIDocumentPickerViewController = autoclass("UIDocumentPickerViewController")
+        NSArray = autoclass("NSArray")
+
+        def _prop(obj, nombre):
+            val = getattr(obj, nombre)
+            return val() if callable(val) else val
+
+        def responder(ruta_resultado: Optional[str]) -> None:
+            Clock.schedule_once(lambda _dt: callback_ruta_seleccionada(ruta_resultado), 0)
+
+        _estado = {}
+
+        class _DelegadoPicker:
+            @protocol("UIDocumentPickerDelegate")
+            def documentPicker_didPickDocumentsAtURLs_(self, controller, urls):
+                try:
+                    if urls is None or urls.count() == 0:
+                        responder(None)
+                        return
+                    url = urls.objectAtIndex_(0)
+                    accedido = False
+                    try:
+                        accedido = bool(url.startAccessingSecurityScopedResource())
+                    except Exception:  # noqa: BLE001
+                        pass
+                    try:
+                        ns_path = _prop(url, "path")
+                        raw_path = ns_path.UTF8String()
+                        ruta_origen = raw_path.decode("utf-8") if isinstance(raw_path, bytes) else str(raw_path)
+                        nombre = os.path.basename(ruta_origen) or "partitura_importada.mxl"
+                        app = MDApp.get_running_app()
+                        destino_dir = app.user_data_dir if app else os.path.expanduser("~/Documents")
+                        os.makedirs(destino_dir, exist_ok=True)
+                        ruta_destino = os.path.join(destino_dir, nombre)
+                        if os.path.abspath(ruta_origen) != os.path.abspath(ruta_destino):
+                            shutil.copy2(ruta_origen, ruta_destino)
+                        responder(ruta_destino)
+                    finally:
+                        if accedido:
+                            try:
+                                url.stopAccessingSecurityScopedResource()
+                            except Exception:  # noqa: BLE001
+                                pass
+                except Exception as err:  # noqa: BLE001
+                    print(f"[Wynik] Error importando partitura en iOS: {err}")
+                    responder(None)
+                finally:
+                    _estado.clear()
+
+            @protocol("UIDocumentPickerDelegate")
+            def documentPickerWasCancelled_(self, controller):
+                _estado.clear()
+                responder(None)
+
+        tipos = NSArray.arrayWithObject_(objc_str("public.item"))
+        picker = UIDocumentPickerViewController.alloc().initWithDocumentTypes_inMode_(tipos, 0)
+        delegado = _DelegadoPicker()
+        _estado["delegado"] = delegado
+        _estado["picker"] = picker
+        picker.delegate = delegado
+
+        app_ios = UIApplication.sharedApplication()
+        ventana = _prop(app_ios, "keyWindow")
+        if ventana is None:
+            ventanas = _prop(app_ios, "windows")
+            if ventanas is not None and ventanas.count() > 0:
+                ventana = ventanas.objectAtIndex_(0)
+        root_vc = _prop(ventana, "rootViewController")
+        while _prop(root_vc, "presentedViewController") is not None:
+            root_vc = _prop(root_vc, "presentedViewController")
+        root_vc.presentViewController_animated_completion_(picker, True, None)
+        return True
+    except Exception as error:  # noqa: BLE001
+        print(f"[Wynik] No se pudo abrir el selector nativo iOS: {error}")
+        return False
+
+
 def _filtros_selector_archivo(permitir_omr: Optional[bool] = None) -> tuple[list[str], str]:
     """Devuelve (filtros, mensaje) para el selector de archivos según soporte OMR."""
     from servicios.omr_service import filtros_selector_partitura
@@ -250,6 +336,9 @@ def abrir_selector_de_archivo(callback_ruta_seleccionada: Callable[[Optional[str
     if platform == "android":
         if _abrir_selector_android(callback_ruta_seleccionada):
             return
+    elif platform == "ios":
+        if _abrir_selector_ios(callback_ruta_seleccionada):
+            return
 
     from kivy.core.window import Window
     from kivy.metrics import dp
@@ -263,6 +352,15 @@ def abrir_selector_de_archivo(callback_ruta_seleccionada: Callable[[Optional[str
             if os.path.isdir(pos):
                 ruta_inicial = pos
                 break
+    elif platform == "ios":
+        docs = os.path.expanduser("~/Documents")
+        if os.path.isdir(docs):
+            ruta_inicial = docs
+        else:
+            from kivymd.app import MDApp
+            app = MDApp.get_running_app()
+            if app and os.path.isdir(app.user_data_dir):
+                ruta_inicial = app.user_data_dir
 
     filtros, mensaje_selector = _filtros_selector_archivo()
     elegido = {"ruta": None, "hecho": False}

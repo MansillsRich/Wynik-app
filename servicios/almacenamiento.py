@@ -26,7 +26,25 @@ def configurar_directorio(ruta: Optional[str]) -> None:
 
 
 def directorio_datos() -> str:
-    return _directorio or os.environ.get("WYNIK_DATOS") or DIRECTORIO_RAIZ
+    if _directorio:
+        return _directorio
+    env_dir = os.environ.get("WYNIK_DATOS")
+    if env_dir:
+        return env_dir
+    try:
+        from kivy.utils import platform
+        if platform in ("android", "ios"):
+            from kivy.app import App
+            app = App.get_running_app()
+            if app is not None and getattr(app, "user_data_dir", None):
+                os.makedirs(app.user_data_dir, exist_ok=True)
+                return app.user_data_dir
+            docs = os.path.expanduser("~/Documents")
+            if os.path.isdir(docs):
+                return docs
+    except Exception:  # noqa: BLE001
+        pass
+    return DIRECTORIO_RAIZ
 
 
 def ruta_dato(nombre: str) -> str:
