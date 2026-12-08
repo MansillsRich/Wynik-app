@@ -11,6 +11,7 @@ a medias. Un archivo ilegible se trata como vacío y se informa por consola.
 
 import json
 import os
+import sys
 import tempfile
 from typing import Any, Optional
 
@@ -23,6 +24,21 @@ def configurar_directorio(ruta: Optional[str]) -> None:
     if ruta:
         os.makedirs(ruta, exist_ok=True)
     _directorio = ruta
+
+
+def _directorio_empaquetado() -> str:
+    """Directorio escribible por usuario cuando Wynik corre empaquetado (.app / .exe)."""
+    if sys.platform == "darwin":
+        base = os.path.expanduser("~/Library/Application Support/Wynik")
+    elif sys.platform == "win32":
+        base = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "Wynik")
+    else:
+        base = os.path.join(
+            os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")),
+            "Wynik",
+        )
+    os.makedirs(base, exist_ok=True)
+    return base
 
 
 def directorio_datos() -> str:
@@ -44,6 +60,8 @@ def directorio_datos() -> str:
                 return docs
     except Exception:  # noqa: BLE001
         pass
+    if getattr(sys, "frozen", False):
+        return _directorio_empaquetado()
     return DIRECTORIO_RAIZ
 
 

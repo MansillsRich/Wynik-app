@@ -21,3 +21,6 @@ ejemplos/
 .aider*
 DIAGNOSTICO_IMPLEMENTACION_ANALYTICS.md
 SESSION_STATE.md
+# Empaquetado PyInstaller
+build/
+dist/
