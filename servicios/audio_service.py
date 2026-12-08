@@ -76,3 +76,17 @@ def generar_guia(notas_partitura: List[Dict[str, Any]], ruta_salida: str = "temp
     if not len(guia.muestras):
         return None
     return escribir_wav(ruta_salida, guia)
+
+
+def generar_clics_metronomo(directorio: str) -> tuple[str, str]:
+    """Genera (si no existen) y devuelve las rutas `(clic_fuerte, clic_suave)` en WAV."""
+    import os
+    from audio.guia import sintetizar_clic_metronomo
+    os.makedirs(directorio, exist_ok=True)
+    ruta_fuerte = os.path.join(directorio, "wynik_metronomo_fuerte.wav")
+    ruta_suave = os.path.join(directorio, "wynik_metronomo_suave.wav")
+    if not os.path.isfile(ruta_fuerte):
+        escribir_wav(ruta_fuerte, sintetizar_clic_metronomo(fuerte=True))
+    if not os.path.isfile(ruta_suave):
+        escribir_wav(ruta_suave, sintetizar_clic_metronomo(fuerte=False))
+    return ruta_fuerte, ruta_suave

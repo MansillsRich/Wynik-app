@@ -5,6 +5,7 @@
 #:import T vistas.tema
 #:import mezcla vistas.componentes.mezcla
 #:import textura_degradado vistas.componentes.textura_degradado
+#:import textura_imagen vistas.componentes.textura_imagen
 
 # Pantallas de Wynik. Los componentes (Boton, Opcion, Superficie, BarraSuperior…) están en
 # componentes.py / componentes.kv; los colores, letras y medidas, en tema.py.
@@ -22,19 +23,71 @@ ScreenManager:
 
 <Screen>:
     canvas.before:
+        # 1. Fondo líquido real (fondo_aero.jpg) sin sobrescribir texture con None
         Color:
-            rgba: (1, 1, 1, 1) if (T.FONDO_AERO_PATH or textura_degradado(T.FONDO, T.FONDO_INFERIOR, "vertical")) else T.FONDO
+            rgba: (1, 1, 1, 1) if (textura_imagen(T.FONDO_AERO_PATH) or textura_degradado(T.FONDO, T.FONDO_INFERIOR, "vertical")) else T.FONDO
         Rectangle:
             pos: self.pos
             size: self.size
-            source: T.FONDO_AERO_PATH
-            texture: None if T.FONDO_AERO_PATH else textura_degradado(T.FONDO, T.FONDO_INFERIOR, "vertical")
-        # Velo cristalino muy suave para mantener contraste alto sobre el fondo líquido
+            texture: textura_imagen(T.FONDO_AERO_PATH) or textura_degradado(T.FONDO, T.FONDO_INFERIOR, "vertical")
+        # 2. Degradado cielo-aqua vibrante (#C9EEF8 -> #E8FAFC) translúcido encima
         Color:
-            rgba: (1.0, 1.0, 1.0, 0.14) if T.FONDO_AERO_PATH else (0, 0, 0, 0)
+            rgba: (1.0, 1.0, 1.0, 0.34) if textura_degradado(T.FONDO, T.FONDO_INFERIOR, "vertical") else (0.788, 0.933, 0.973, 0.25)
         Rectangle:
             pos: self.pos
             size: self.size
+            texture: textura_degradado(T.FONDO, T.FONDO_INFERIOR, "vertical")
+        # 3. Vegetación Frutiger Aero sutil (hojas translúcidas esmeralda/lima en esquinas inferiores)
+        PushMatrix
+        Rotate:
+            angle: 28
+            origin: self.x + dp(30), self.y + dp(20)
+        Color:
+            rgba: T.con_alfa(T.HOJA_ESMERALDA, 0.22)
+        Ellipse:
+            pos: self.x - dp(55), self.y - dp(35)
+            size: dp(210), dp(82)
+        Color:
+            rgba: T.con_alfa(T.HOJA_LIMA, 0.20)
+        Ellipse:
+            pos: self.x - dp(20), self.y - dp(12)
+            size: dp(155), dp(54)
+        PopMatrix
+        PushMatrix
+        Rotate:
+            angle: -32
+            origin: self.right - dp(30), self.y + dp(24)
+        Color:
+            rgba: T.con_alfa(T.HOJA_ESMERALDA, 0.20)
+        Ellipse:
+            pos: self.right - dp(165), self.y - dp(38)
+            size: dp(220), dp(86)
+        Color:
+            rgba: T.con_alfa(T.HOJA_LIMA, 0.18)
+        Ellipse:
+            pos: self.right - dp(135), self.y - dp(10)
+            size: dp(150), dp(50)
+        PopMatrix
+        # 4. Burbujas bokeh cristalinas sutiles en el fondo
+        Color:
+            rgba: 1.0, 1.0, 1.0, 0.22
+        Ellipse:
+            pos: self.x + dp(28), self.y + self.height * 0.20
+            size: dp(46), dp(46)
+        Ellipse:
+            pos: self.right - dp(92), self.y + self.height * 0.72
+            size: dp(62), dp(62)
+        Ellipse:
+            pos: self.right - dp(52), self.y + self.height * 0.16
+            size: dp(32), dp(32)
+        Color:
+            rgba: 1.0, 1.0, 1.0, 0.42
+        Line:
+            circle: (self.x + dp(51), self.y + self.height * 0.20 + dp(23), dp(23))
+            width: dp(1)
+        Line:
+            circle: (self.right - dp(61), self.y + self.height * 0.72 + dp(31), dp(31))
+            width: dp(1)
 
 # ------------------------------------------------------------------------------------------
 #  Componentes compuestos Neo-Frutiger Aero (Inicio, Cabeceras y Biblioteca)
@@ -147,7 +200,7 @@ ScreenManager:
                 opacity: 0 if root.imagen else 1
     Etiqueta:
         text: root.texto
-        font_name: T.FUENTE_ROTULO
+        font_name: T.FUENTE_TITULO
         font_size: sp(T.T_SUBTITULO * app.escala_fuente)
         bold: True
         halign: "center"
@@ -159,20 +212,21 @@ ScreenManager:
         visible: bool(root.detalle)
 
 <OpcionInstrumento@TarjetaPulsable>:
-    texto: ""
+    titulo: ""
+    rango: ""
     dibujo: "guitarra"
     activa: False
     orientation: "horizontal"
     size_hint_y: None
-    height: dp(56)
+    height: dp(58)
     radio: dp(15)
-    padding: dp(12), dp(6), dp(8), dp(6)
+    padding: dp(10), dp(6), dp(8), dp(6)
     spacing: dp(8)
-    fondo: T.con_alfa(T.PRIMARIO_SUAVE, 0.88) if self.activa else T.SUPERFICIE_CONTROL
+    fondo: T.con_alfa(T.PRIMARIO_SUAVE, 0.85) if self.activa else T.SUPERFICIE_CONTROL
     borde: T.PRIMARIO_AQUA if self.activa else T.BORDE_CONTROL
     canvas.before:
         Color:
-            rgba: T.con_alfa(T.PRIMARIO_TURQUESA, 0.22) if self.activa else (0, 0, 0, 0)
+            rgba: T.con_alfa(T.PRIMARIO_AQUA, 0.24) if self.activa else (0, 0, 0, 0)
         Line:
             rounded_rectangle: (self.x - dp(1.5), self.y - dp(1.5), self.width + dp(3), self.height + dp(3), dp(16.5))
             width: dp(2.2)
@@ -181,23 +235,38 @@ ScreenManager:
         color: T.PRIMARIO_AQUA if root.activa else T.TINTA_TENUE
         font_size: sp(19)
         size_hint: None, None
-        size: dp(22), dp(22)
+        size: dp(20), dp(20)
         pos_hint: {"center_y": .5}
-    Label:
-        text: root.texto
-        font_name: T.FUENTE_TEXTO
-        bold: root.activa
-        font_size: sp(13.5 * app.escala_fuente)
-        color: T.PRIMARIO_OSCURO if root.activa else T.TINTA
-        halign: "left"
-        valign: "middle"
-        text_size: self.size
-        shorten: True
+    BoxLayout:
+        orientation: "vertical"
+        size_hint_y: None
+        height: dp(36)
+        pos_hint: {"center_y": .5}
+        spacing: dp(1)
+        Label:
+            text: root.titulo
+            font_name: T.FUENTE_TITULO
+            bold: True
+            font_size: sp(14 * app.escala_fuente)
+            color: T.PRIMARIO_OSCURO if root.activa else T.TINTA
+            halign: "left"
+            valign: "bottom"
+            text_size: self.size
+            shorten: True
+        Label:
+            text: root.rango
+            font_name: T.FUENTE_TEXTO
+            font_size: sp(11.5 * app.escala_fuente)
+            color: T.PRIMARIO if root.activa else T.TINTA_SUAVE
+            halign: "left"
+            valign: "top"
+            text_size: self.size
+            shorten: True
     DibujoInstrumento:
         instrumento: root.dibujo
-        color: T.con_alfa(T.PRIMARIO_AQUA if root.activa else T.TINTA_SUAVE, 0.52 if root.activa else 0.36)
+        color: T.con_alfa(T.PRIMARIO_AQUA if root.activa else T.TINTA_SUAVE, 0.56 if root.activa else 0.36)
         size_hint: None, None
-        size: dp(42), dp(42)
+        size: dp(38), dp(38)
         pos_hint: {"center_y": .5}
 
 <TarjetaPartituraAero>:
@@ -409,9 +478,14 @@ ScreenManager:
     name: "menu"
     on_enter:
         portada.animar = True
+        btn_continuar_hero.brillo_periodico = True
         app.refrescar_inicio()
-    on_pre_leave: portada.animar = False
-    on_leave: portada.animar = False
+    on_pre_leave:
+        portada.animar = False
+        btn_continuar_hero.brillo_periodico = False
+    on_leave:
+        portada.animar = False
+        btn_continuar_hero.brillo_periodico = False
     BoxLayout:
         orientation: "vertical"
         # Barra superior con isotipo + Wynik + botón de Ajustes (100 % local)
@@ -504,7 +578,9 @@ ScreenManager:
                             size_hint_y: None
                             height: dp(4)
                         BotonAjustado:
+                            id: btn_continuar_hero
                             variante: "claro"
+                            brillo_periodico: True
                             radio: dp(22)
                             icono: "play" if app.ultima_partitura else "file-music-outline"
                             texto: "Continuar" if app.ultima_partitura else "Importar partitura"
@@ -1056,66 +1132,70 @@ ScreenManager:
                                 text: "Mientras suena la referencia, Wynik no escucha el micrófono."
                                 font_size: sp(T.T_ETIQUETA)
                     Columna:
+                        # Bloque Cian (#00B4D8): Instrumento + Vista de partitura
                         Tarjeta:
-                            Seccion:
-                                text: "Instrumento"
+                            padding: dp(14), dp(12)
+                            spacing: dp(8)
+                            BoxLayout:
+                                size_hint_y: None
+                                height: dp(22)
+                                spacing: dp(7)
+                                Icono:
+                                    icono: "guitar-acoustic"
+                                    color: T.PRIMARIO_AQUA
+                                    font_size: sp(18)
+                                    size_hint: None, None
+                                    size: dp(20), dp(20)
+                                    pos_hint: {"center_y": .5}
+                                Label:
+                                    text: "Instrumento"
+                                    font_name: T.FUENTE_TITULO
+                                    bold: True
+                                    font_size: sp(T.T_SUBTITULO * app.escala_fuente)
+                                    color: T.TINTA
+                                    halign: "left"
+                                    valign: "middle"
+                                    text_size: self.size
                             BoxLayout:
                                 orientation: "horizontal"
                                 size_hint_y: None
-                                height: dp(56)
+                                height: dp(58)
                                 spacing: dp(10)
                                 OpcionInstrumento:
                                     dibujo: "guitarra"
-                                    texto: "Guitarra · E2–E6"
+                                    titulo: "Guitarra"
+                                    rango: "E2–E6"
                                     activa: app.instrumento == "guitarra"
                                     on_release: app.cambiar_instrumento("guitarra")
                                 OpcionInstrumento:
                                     dibujo: "piano"
-                                    texto: "Piano · A0–C8"
+                                    titulo: "Piano"
+                                    rango: "A0–C8"
                                     activa: app.instrumento == "piano"
                                     on_release: app.cambiar_instrumento("piano")
                             Secundario:
                                 text: app.texto_afinacion
                                 visible: bool(app.texto_afinacion)
-                        Tarjeta:
-                            Seccion:
-                                text: "Modo"
-                            GrupoOpciones:
-                                ancho_minimo: dp(130)
-                                Opcion:
-                                    icono: "metronome"
-                                    texto: "Seguir el tempo"
-                                    detalle: "avanza sola"
-                                    activa: app.seguir_de_largo
-                                    on_release: app.cambiar_modo(True)
-                                Opcion:
-                                    icono: "hand-back-right-outline"
-                                    texto: "Esperar cada nota"
-                                    detalle: "avanza al acertar"
-                                    activa: not app.seguir_de_largo
-                                    on_release: app.cambiar_modo(False)
-                            Seccion:
-                                text: "Tempo"
-                            Paso:
-                                texto: app.texto_tempo
-                                menos: lambda: app.cambiar_factor_tempo(-0.1)
-                                mas: lambda: app.cambiar_factor_tempo(0.1)
-                        Tarjeta:
-                            Seccion:
-                                text: "Nombres de las notas"
-                            GrupoOpciones:
-                                ancho_minimo: dp(130)
-                                Opcion:
-                                    texto: "C D E F G A B"
-                                    activa: not app.notacion_solfeo
-                                    on_release: app.cambiar_notacion(False)
-                                Opcion:
-                                    texto: "Do Re Mi Fa…"
-                                    activa: app.notacion_solfeo
-                                    on_release: app.cambiar_notacion(True)
-                        Tarjeta:
-                            Seccion:
-                                text: "Vista de partitura"
+                            BoxLayout:
+                                size_hint_y: None
+                                height: dp(20)
+                                spacing: dp(7)
+                                Icono:
+                                    icono: "music-clef-treble"
+                                    color: T.PRIMARIO_AQUA
+                                    font_size: sp(17)
+                                    size_hint: None, None
+                                    size: dp(18), dp(18)
+                                    pos_hint: {"center_y": .5}
+                                Label:
+                                    text: "Vista de partitura"
+                                    font_name: T.FUENTE_TITULO
+                                    bold: True
+                                    font_size: sp(14 * app.escala_fuente)
+                                    color: T.TINTA
+                                    halign: "left"
+                                    valign: "middle"
+                                    text_size: self.size
                             SuperficieSecundaria:
                                 orientation: "horizontal"
                                 size_hint_y: None
@@ -1125,18 +1205,174 @@ ScreenManager:
                                 spacing: dp(4)
                                 Boton:
                                     texto: "Pentagrama"
-                                    variante: "tonal" if not app.usar_vista_simple else "texto"
+                                    variante: "primario" if not app.usar_vista_simple else "texto"
                                     radio: dp(11)
                                     height: dp(38)
                                     pos_hint: {"center_y": .5}
                                     on_release: app.cambiar_vista_simple(False)
                                 Boton:
                                     texto: "Simplificada"
-                                    variante: "tonal" if app.usar_vista_simple else "texto"
+                                    variante: "primario" if app.usar_vista_simple else "texto"
                                     radio: dp(11)
                                     height: dp(38)
                                     pos_hint: {"center_y": .5}
                                     on_release: app.cambiar_vista_simple(True)
+
+                        # Bloque Esmeralda (#10C97B) + Ámbar (#F59E0B): Modo, Tempo y Nombres
+                        Tarjeta:
+                            padding: dp(14), dp(12)
+                            spacing: dp(8)
+                            BoxLayout:
+                                size_hint_y: None
+                                height: dp(22)
+                                spacing: dp(7)
+                                Icono:
+                                    icono: "play-speed"
+                                    color: T.ESMERALDA
+                                    font_size: sp(18)
+                                    size_hint: None, None
+                                    size: dp(20), dp(20)
+                                    pos_hint: {"center_y": .5}
+                                Label:
+                                    text: "Modo de práctica"
+                                    font_name: T.FUENTE_TITULO
+                                    bold: True
+                                    font_size: sp(T.T_SUBTITULO * app.escala_fuente)
+                                    color: T.TINTA
+                                    halign: "left"
+                                    valign: "middle"
+                                    text_size: self.size
+                            SuperficieSecundaria:
+                                orientation: "horizontal"
+                                size_hint_y: None
+                                height: dp(44)
+                                radio: dp(14)
+                                padding: dp(3), dp(3)
+                                spacing: dp(4)
+                                Boton:
+                                    texto: "Seguir el tempo"
+                                    variante: "primario" if app.seguir_de_largo else "texto"
+                                    radio: dp(11)
+                                    height: dp(38)
+                                    pos_hint: {"center_y": .5}
+                                    on_release: app.cambiar_modo(True)
+                                Boton:
+                                    texto: "Esperar nota"
+                                    variante: "primario" if not app.seguir_de_largo else "texto"
+                                    radio: dp(11)
+                                    height: dp(38)
+                                    pos_hint: {"center_y": .5}
+                                    on_release: app.cambiar_modo(False)
+                            # Tempo (ámbar) + Nombres de las notas en filas compactas
+                            BoxLayout:
+                                size_hint_y: None
+                                height: dp(44)
+                                spacing: dp(8)
+                                Icono:
+                                    icono: "metronome"
+                                    color: T.ACENTO
+                                    font_size: sp(19)
+                                    size_hint: None, None
+                                    size: dp(22), dp(22)
+                                    pos_hint: {"center_y": .5}
+                                Label:
+                                    text: "Tempo"
+                                    font_name: T.FUENTE_TITULO
+                                    bold: True
+                                    font_size: sp(14 * app.escala_fuente)
+                                    color: T.TINTA
+                                    size_hint_x: None
+                                    width: dp(58)
+                                    halign: "left"
+                                    valign: "middle"
+                                    text_size: self.size
+                                Paso:
+                                    texto: app.texto_tempo
+                                    menos: lambda: app.cambiar_factor_tempo(-0.1)
+                                    mas: lambda: app.cambiar_factor_tempo(0.1)
+                            SuperficieSecundaria:
+                                orientation: "horizontal"
+                                size_hint_y: None
+                                height: dp(42)
+                                radio: dp(13)
+                                padding: dp(3), dp(3)
+                                spacing: dp(4)
+                                Boton:
+                                    texto: "C D E F G A B"
+                                    variante: "tonal" if not app.notacion_solfeo else "texto"
+                                    radio: dp(10)
+                                    height: dp(36)
+                                    pos_hint: {"center_y": .5}
+                                    on_release: app.cambiar_notacion(False)
+                                Boton:
+                                    texto: "Do Re Mi Fa…"
+                                    variante: "tonal" if app.notacion_solfeo else "texto"
+                                    radio: dp(10)
+                                    height: dp(36)
+                                    pos_hint: {"center_y": .5}
+                                    on_release: app.cambiar_notacion(True)
+
+                        # Bloque Metrónomo + Pista simultánea con volumen
+                        Tarjeta:
+                            padding: dp(14), dp(12)
+                            spacing: dp(8)
+                            BoxLayout:
+                                size_hint_y: None
+                                height: dp(40)
+                                spacing: dp(8)
+                                Boton:
+                                    icono: "metronome"
+                                    texto: "Metrónomo: Sí" if app.metronomo_activo else "Metrónomo: No"
+                                    variante: "acento" if app.metronomo_activo else "secundario"
+                                    radio: dp(13)
+                                    height: dp(40)
+                                    pos_hint: {"center_y": .5}
+                                    on_release: app.toggle_metronomo()
+                                Boton:
+                                    icono: "headphones"
+                                    texto: "Pista al practicar" if app.pista_en_practica else "Pista: Silencio"
+                                    variante: "primario" if app.pista_en_practica else "secundario"
+                                    radio: dp(13)
+                                    height: dp(40)
+                                    pos_hint: {"center_y": .5}
+                                    on_release: app.toggle_pista_en_practica()
+                            BoxLayout:
+                                size_hint_y: None
+                                height: dp(32) if app.pista_en_practica else 0
+                                opacity: 1 if app.pista_en_practica else 0
+                                disabled: not app.pista_en_practica
+                                spacing: dp(8)
+                                Icono:
+                                    icono: "volume-high" if app.volumen_pista > 0.01 else "volume-mute"
+                                    color: T.PRIMARIO_AQUA
+                                    font_size: sp(18)
+                                    size_hint: None, None
+                                    size: dp(22), dp(22)
+                                    pos_hint: {"center_y": .5}
+                                Slider:
+                                    min: 0.0
+                                    max: 1.0
+                                    step: 0.05
+                                    value: app.volumen_pista
+                                    cursor_size: dp(18), dp(18)
+                                    value_track: True
+                                    value_track_color: T.PRIMARIO_AQUA
+                                    on_value: app.cambiar_volumen_pista(self.value)
+                                Label:
+                                    text: f"{int(round(app.volumen_pista * 100))} %"
+                                    font_name: T.FUENTE_TITULO
+                                    bold: True
+                                    font_size: sp(12.5)
+                                    color: T.TINTA
+                                    size_hint_x: None
+                                    width: dp(40)
+                                    halign: "right"
+                                    valign: "middle"
+                                    text_size: self.size
+                            Secundario:
+                                text: "Usa audífonos si activas pista o metrónomo."
+                                font_size: sp(T.T_ETIQUETA)
+                                color: T.DESAFINADO if (app.metronomo_activo or app.pista_en_practica) else T.TINTA_SUAVE
         BarraAccion:
             ancho_max: dp(560)
             Boton:
@@ -1367,14 +1603,19 @@ ScreenManager:
                     BoxLayout:
                         size_hint_y: None
                         height: dp(34)
-                        spacing: dp(8)
+                        spacing: dp(6)
                         Widget:
                             size_hint: None, None
-                            size: dp(8), dp(8)
+                            size: dp(10), dp(10)
                             pos_hint: {"center_y": .5}
                             canvas:
                                 Color:
-                                    rgba: T.PRIMARIO_AQUA if app.estado_practica == "escuchando" else T.TINTA_TENUE
+                                    rgba: T.con_alfa(T.ACENTO, 0.35 + 0.65 * app.pulso_metronomo_visual) if app.metronomo_activo else (0, 0, 0, 0)
+                                Ellipse:
+                                    pos: self.x - dp(3) * app.pulso_metronomo_visual, self.y - dp(3) * app.pulso_metronomo_visual
+                                    size: self.width + dp(6) * app.pulso_metronomo_visual, self.height + dp(6) * app.pulso_metronomo_visual
+                                Color:
+                                    rgba: (T.ACENTO if app.pulso_metronomo_visual > 0.1 else T.PRIMARIO_AQUA) if app.estado_practica == "escuchando" else T.TINTA_TENUE
                                 Ellipse:
                                     pos: self.pos
                                     size: self.size
@@ -1388,14 +1629,69 @@ ScreenManager:
                             text_size: self.size
                             shorten: True
                         BotonAjustado:
-                            icono: "headphones"
-                            texto: "Auriculares" if root.width >= dp(360) else ""
-                            variante: "tonal" if app.reproduciendo_audio else "secundario"
+                            icono: "metronome"
+                            texto: "Metrónomo" if root.width >= dp(460) else ""
+                            variante: "acento" if app.metronomo_activo else "secundario"
                             radio: dp(16)
-                            relleno_x: dp(12)
+                            relleno_x: dp(10)
                             height: dp(32)
                             pos_hint: {"center_y": .5}
-                            on_release: app.toggle_reproduccion_audio()
+                            on_release: app.toggle_metronomo()
+                        BotonAjustado:
+                            icono: "headphones"
+                            texto: "Pista" if root.width >= dp(360) else ""
+                            variante: "primario" if app.pista_en_practica else ("tonal" if app.reproduciendo_audio else "secundario")
+                            radio: dp(16)
+                            relleno_x: dp(10)
+                            height: dp(32)
+                            pos_hint: {"center_y": .5}
+                            on_release: app.toggle_pista_en_practica()
+                    # Control compacto de volumen de la pista al practicar (0 % - 100 %)
+                    Bloque:
+                        visible: app.pista_en_practica or app.metronomo_activo
+                        orientation: "vertical"
+                        size_hint_y: None
+                        height: self.minimum_height
+                        spacing: dp(2)
+                        BoxLayout:
+                            size_hint_y: None
+                            height: dp(28) if app.pista_en_practica else 0
+                            opacity: 1 if app.pista_en_practica else 0
+                            disabled: not app.pista_en_practica
+                            spacing: dp(8)
+                            Icono:
+                                icono: "volume-high" if app.volumen_pista > 0.01 else "volume-mute"
+                                color: T.PRIMARIO_AQUA
+                                font_size: sp(17)
+                                size_hint: None, None
+                                size: dp(20), dp(20)
+                                pos_hint: {"center_y": .5}
+                            Slider:
+                                min: 0.0
+                                max: 1.0
+                                step: 0.05
+                                value: app.volumen_pista
+                                cursor_size: dp(16), dp(16)
+                                value_track: True
+                                value_track_color: T.PRIMARIO_AQUA
+                                on_value: app.cambiar_volumen_pista(self.value)
+                            Label:
+                                text: f"{int(round(app.volumen_pista * 100))} %"
+                                font_name: T.FUENTE_TITULO
+                                bold: True
+                                font_size: sp(12)
+                                color: T.TINTA
+                                size_hint_x: None
+                                width: dp(38)
+                                halign: "right"
+                                valign: "middle"
+                                text_size: self.size
+                        Etiqueta:
+                            text: "Usa audífonos si activas pista o metrónomo."
+                            font_size: sp(11)
+                            color: T.DESAFINADO
+                            halign: "center"
+                            lineas: 1
                     # Referencia sonando (solo mientras suena o está en pausa)
                     Bloque:
                         visible: app.reproduciendo_audio or app.audio_pausado

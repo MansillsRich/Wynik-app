@@ -154,6 +154,27 @@ def textura_degradado(
     return tex
 
 
+_CACHE_IMAGENES: dict[str, Texture] = {}
+
+
+def textura_imagen(ruta: str):
+    """Carga y cachea una textura de imagen (p. ej. `fondo_aero.jpg`). Devuelve `None` si no hay
+    ventana OpenGL o si el archivo no existe."""
+    if not ruta or EventLoop.window is None:
+        return None
+    tex = _CACHE_IMAGENES.get(ruta)
+    if tex is not None:
+        return tex
+    try:
+        from kivy.core.image import Image as CoreImage
+        tex = CoreImage(ruta, mipmap=True).texture
+        if tex is not None:
+            _CACHE_IMAGENES[ruta] = tex
+        return tex
+    except Exception:
+        return None
+
+
 # ------------------------------------------------------------------------------ recetas de superficie
 NIVELES_SUPERFICIE = ("vidrio", "gel", "secundario", "aero_limpio", "limpio")
 
@@ -176,7 +197,7 @@ def _dibujar_superficie_aero(
     orientacion_degradado: str = "horizontal",
     grosor_borde: float | None = None,
 ):
-    """Rellena `grupo` con uno de los 4 niveles de superficie Neo-Frutiger Aero."""
+    """Rellena `grupo` con uno de los 4 niveles de superficie Neo-Frutiger Aero (Liquid Glass)."""
     grupo.clear()
     if w <= 1 or h <= 1:
         return
@@ -187,10 +208,18 @@ def _dibujar_superficie_aero(
     if nivel == "limpio":
         nivel = "aero_limpio"
 
-    # 1. Sombra ambiental fría (-2.5 dp en Y) para vidrio, gel y Aero Limpio (si está activa).
+    # 1. Sombra ambiental fría + halo exterior cian sutil en Liquid Glass y gel.
     if sombra and nivel != "secundario":
         grupo.add(Color(*tema.SOMBRA))
-        grupo.add(RoundedRectangle(pos=(x, y - dp(2.5)), size=(w, h), radius=[r]))
+        grupo.add(RoundedRectangle(pos=(x, y - dp(2.8)), size=(w, h), radius=[r]))
+        if nivel in ("vidrio", "gel"):
+            grupo.add(Color(*tema.con_alfa(tema.PRIMARIO_TURQUESA, 0.13 if nivel == "vidrio" else 0.20)))
+            grupo.add(
+                Line(
+                    rounded_rectangle=(x - dp(1.4), y - dp(1.4), w + dp(2.8), h + dp(2.8), r + dp(1.2)),
+                    width=dp(1.6),
+                )
+            )
 
     # 2. Relleno según nivel de superficie.
     if nivel == "gel":
@@ -214,55 +243,65 @@ def _dibujar_superficie_aero(
             grupo.add(Color(*fondo))
             grupo.add(RoundedRectangle(pos=(x, y), size=(w, h), radius=[r]))
 
-    # 3. Reflejo especular curvo translúcido (solo en gel y vidrio esmerilado; cero en secundario y Aero Limpio).
+    # 3. Reflejo especular curvo translúcido (solo en gel y vidrio Liquid Glass; cero en secundario y Aero Limpio).
     if especular:
         if nivel == "gel" and w > dp(10) and h > dp(10):
             grupo.add(StencilPush())
             grupo.add(RoundedRectangle(pos=(x, y), size=(w, h), radius=[r]))
             grupo.add(StencilUse())
-            # Reflejo curvo vítreo en la mitad superior (estilo Frutiger Aero)
-            grupo.add(Color(1.0, 1.0, 1.0, 0.21))
+            # Reflejo curvo vítreo prominente en la mitad superior
+            grupo.add(Color(1.0, 1.0, 1.0, 0.27))
             grupo.add(
                 Ellipse(
-                    pos=(x - w * 0.22, y + h * 0.44),
-                    size=(w * 1.44, h * 0.98),
+                    pos=(x - w * 0.24, y + h * 0.42),
+                    size=(w * 1.48, h * 1.02),
                 )
             )
-            # Destello superior más fino junto al borde de cristal
-            alto_banda = max(dp(2.5), min(h * 0.24, dp(22)))
+            # Destello superior cristalino
+            alto_banda = max(dp(3.0), min(h * 0.26, dp(24)))
             r_sup = max(dp(1.5), min(r - dp(1.5), alto_banda / 2, (w - dp(4)) / 2))
-            grupo.add(Color(1.0, 1.0, 1.0, 0.25))
+            grupo.add(Color(1.0, 1.0, 1.0, 0.34))
             grupo.add(
                 RoundedRectangle(
                     pos=(x + dp(2), y + h - alto_banda - dp(1.2)),
                     size=(w - dp(4), alto_banda),
-                    radius=[r_sup, r_sup, dp(3), dp(3)],
+                    radius=[r_sup, r_sup, dp(4), dp(4)],
                 )
             )
             grupo.add(StencilUnUse())
             grupo.add(RoundedRectangle(pos=(x, y), size=(w, h), radius=[r]))
             grupo.add(StencilPop())
-        elif nivel == "vidrio" and w > dp(24) and h > dp(8):
+            # Borde interior luminoso
+            if w > dp(8) and h > dp(8):
+                grupo.add(Color(1.0, 1.0, 1.0, 0.46))
+                grupo.add(
+                    Line(
+                        rounded_rectangle=(x + dp(1.2), y + dp(1.2), w - dp(2.4), h - dp(2.4), max(dp(1), r - dp(1.2))),
+                        width=dp(1.1),
+                    )
+                )
+        elif nivel == "vidrio" and w > dp(16) and h > dp(8):
             lum = 0.299 * fondo[0] + 0.587 * fondo[1] + 0.114 * fondo[2]
-            alfa_filete = 0.80 if lum >= 0.35 else 0.26
-            grupo.add(Color(1.0, 1.0, 1.0, alfa_filete * 0.18))
+            alfa_filete = 0.85 if lum >= 0.35 else 0.30
+            # Reflejo suave superior Liquid Glass
+            grupo.add(Color(1.0, 1.0, 1.0, alfa_filete * 0.24))
             grupo.add(
                 RoundedRectangle(
-                    pos=(x + dp(3), y + h * 0.56),
-                    size=(w - dp(6), max(dp(2), h * 0.42 - dp(2))),
+                    pos=(x + dp(2.5), y + h * 0.54),
+                    size=(w - dp(5), max(dp(2), h * 0.44 - dp(2))),
                     radius=[max(dp(1), r - dp(2)), max(dp(1), r - dp(2)), dp(4), dp(4)],
                 )
             )
-            grupo.add(Color(1.0, 1.0, 1.0, alfa_filete))
+            # Borde interior especular blanco brillante (1.2 dp)
+            grupo.add(Color(*tema.BORDE_BRILLO))
             grupo.add(
-                RoundedRectangle(
-                    pos=(x + dp(12), y + h - dp(1.8)),
-                    size=(w - dp(24), dp(1.3)),
-                    radius=[dp(0.65)],
+                Line(
+                    rounded_rectangle=(x + dp(1.2), y + dp(1.2), max(2.0, w - dp(2.4)), max(2.0, h - dp(2.4)), max(dp(1), r - dp(1.2))),
+                    width=dp(1.2),
                 )
             )
 
-    # 4. Borde vítreo luminoso (1.2 dp).
+    # 4. Borde exterior vítreo luminoso (1.2 dp).
     if len(borde) > 3 and borde[3] > 0:
         grupo.add(Color(*borde))
         grupo.add(
@@ -487,14 +526,19 @@ class Boton(_Coloreado, Pulsable, Label):
     relleno_x = NumericProperty(dp(20))
     ajustar = BooleanProperty(False)
     radio = NumericProperty(dp(tema.RADIO_BOTON))
+    brillo_periodico = BooleanProperty(False)
+    _fase_destello = NumericProperty(-0.4)
     _TABLA = COLORES_BOTON
 
     def on_kv_post(self, *args):
         if not getattr(self, "_boton_lienzo_listo", False):
             self._boton_lienzo_listo = True
+            self._anim_destello = None
             self.canvas.before.clear()
             self._grupo_fondo = InstructionGroup()
             self.canvas.before.add(self._grupo_fondo)
+            self._grupo_destello = InstructionGroup()
+            self.canvas.after.add(self._grupo_destello)
             self._redibujar_boton = Clock.create_trigger(self._dibujar_boton, -1)
             self.bind(
                 pos=self._redibujar_boton,
@@ -503,9 +547,64 @@ class Boton(_Coloreado, Pulsable, Label):
                 borde=self._redibujar_boton,
                 variante=self._redibujar_boton,
                 radio=self._redibujar_boton,
+                brillo_periodico=self._gestionar_destello,
+                _fase_destello=self._dibujar_destello,
+                parent=self._gestionar_destello,
             )
         super().on_kv_post(*args)
         self._dibujar_boton()
+        self._gestionar_destello()
+
+    def _gestionar_destello(self, *args):
+        if getattr(self, "_anim_destello", None) is not None:
+            self._anim_destello.cancel(self)
+            self._anim_destello = None
+        if self.brillo_periodico and self.parent is not None:
+            self._fase_destello = -0.35
+            anim = (
+                Animation(_fase_destello=-0.35, d=2.6)
+                + Animation(_fase_destello=1.35, d=0.95, t="in_out_quad")
+            )
+            anim.repeat = True
+            self._anim_destello = anim
+            anim.start(self)
+        else:
+            self._fase_destello = -0.4
+            grupo = getattr(self, "_grupo_destello", None)
+            if grupo is not None:
+                grupo.clear()
+
+    def _dibujar_destello(self, *args):
+        grupo = getattr(self, "_grupo_destello", None)
+        if grupo is None:
+            return
+        grupo.clear()
+        f = float(self._fase_destello)
+        if not self.brillo_periodico or f < -0.2 or f > 1.25 or self.width <= dp(20) or self.height <= dp(10):
+            return
+        r = max(dp(1), min(float(self.radio), self.width / 2, self.height / 2))
+        cx = self.x + self.width * f
+        ancho_haz = max(dp(18), self.width * 0.22)
+        grupo.add(StencilPush())
+        grupo.add(RoundedRectangle(pos=self.pos, size=self.size, radius=[r]))
+        grupo.add(StencilUse())
+        grupo.add(Color(1.0, 1.0, 1.0, 0.42))
+        grupo.add(
+            Line(
+                points=[cx - ancho_haz * 0.45, self.y - dp(4), cx + ancho_haz * 0.45, self.top + dp(4)],
+                width=ancho_haz * 0.36,
+            )
+        )
+        grupo.add(Color(1.0, 1.0, 1.0, 0.24))
+        grupo.add(
+            Line(
+                points=[cx - ancho_haz * 0.45 + dp(10), self.y - dp(4), cx + ancho_haz * 0.45 + dp(10), self.top + dp(4)],
+                width=ancho_haz * 0.14,
+            )
+        )
+        grupo.add(StencilUnUse())
+        grupo.add(RoundedRectangle(pos=self.pos, size=self.size, radius=[r]))
+        grupo.add(StencilPop())
 
     def _dibujar_boton(self, *args):
         grupo = getattr(self, "_grupo_fondo", None)

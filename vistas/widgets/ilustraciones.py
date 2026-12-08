@@ -417,21 +417,52 @@ class IlustracionPortada(_Ilustracion):
                 for k in range(5):
                     Line(points=[x0 + w * 0.05, base + k * sep, x0 + w * 0.95, base + k * sep], width=dp(1.0))
 
-            # 4 burbujas translúcidas Frutiger Aero flotando suavemente sobre la ilustración
+            # 7 burbujas cristalinas flotando/ascendiendo a distintas velocidades
             burbujas = (
-                (0.12, 0.78, dp(7.5), 0.34, 0.0),
-                (0.42, 0.86, dp(6.0), 0.30, 0.38),
-                (0.78, 0.80, dp(8.5), 0.34, 0.72),
-                (0.90, 0.34, dp(5.5), 0.28, 1.15),
+                (0.08, 0.24, dp(8.0), 0.38, 0.0, 1.0),
+                (0.22, 0.72, dp(6.0), 0.34, 0.31, 1.4),
+                (0.38, 0.18, dp(5.0), 0.30, 0.62, 1.8),
+                (0.52, 0.82, dp(7.5), 0.36, 0.18, 1.2),
+                (0.70, 0.28, dp(6.5), 0.32, 0.77, 1.6),
+                (0.84, 0.78, dp(9.0), 0.38, 0.44, 0.9),
+                (0.93, 0.42, dp(5.0), 0.30, 0.89, 1.5),
             )
-            for bx, by, br, b_alfa, desfase in burbujas:
-                dy = math.sin((osc * 0.5 + desfase) * math.pi) * dp(4.0)
-                dx = math.cos((osc * 0.5 + desfase) * math.pi) * dp(1.8)
+            for bx, by, br, b_alfa, desfase, vel in burbujas:
+                ciclo = (self.fase * vel + desfase) % 1.0
+                # Ascenso suave y envolvente con desvanecimiento en los extremos
+                y_pos = y0 + h * ((by + ciclo * 0.36) % 0.96)
+                dx = math.sin((osc * vel + desfase * 2.0) * math.pi) * dp(3.0)
+                fade = math.sin(min(1.0, max(0.0, (y_pos - y0) / max(1.0, h))) * math.pi)
                 _burbuja(
                     x0 + w * bx + dx,
-                    y0 + h * by + dy,
-                    br * (1.0 + 0.12 * reac),
-                    min(0.65, b_alfa + 0.16 * reac),
+                    y_pos,
+                    br * (1.0 + 0.14 * reac),
+                    min(0.72, (b_alfa + 0.18 * reac) * (0.45 + 0.55 * fade)),
+                )
+
+            # 4 notas musicales luminosas pequeñas ascendiendo suavemente
+            notas_flot = (
+                (0.14, 0.35, dp(3.6), True, 0.05, 0.95),
+                (0.34, 0.58, dp(3.2), False, 0.38, 1.25),
+                (0.66, 0.48, dp(3.8), True, 0.64, 1.10),
+                (0.86, 0.28, dp(3.3), False, 0.82, 1.35),
+            )
+            for nx_f, ny_f, nr, con_corch, desfase, vel in notas_flot:
+                ciclo = (self.fase * vel + desfase) % 1.0
+                ny = y0 + h * ((ny_f + ciclo * 0.28) % 0.90 + 0.05)
+                nx = x0 + w * nx_f + math.cos((osc * vel + desfase * 2.0) * math.pi) * dp(3.2)
+                alfa_n = (0.62 + 0.28 * reac) * (0.55 + 0.45 * math.sin(ciclo * math.pi))
+                Color(*tema.con_alfa(tema.PRIMARIO_TURQUESA, alfa_n * 0.38))
+                Ellipse(pos=(nx - nr * 2.4, ny - nr * 2.4), size=(nr * 4.8, nr * 4.8))
+                _nota(
+                    nx,
+                    ny,
+                    nr,
+                    (1.0, 1.0, 1.0, min(0.95, alfa_n)),
+                    plica=True,
+                    arriba=True,
+                    grosor=dp(1.2),
+                    corchete=con_corch,
                 )
 
 

@@ -30,48 +30,50 @@ ICONO_PROGRESO_PATH = _asset("icon_progreso.png")
 ICONO_AJUSTES_PATH = _asset("icon_ajustes.png")
 
 # ------------------------------------------------------------------------------ colores (RGBA)
-FONDO = (0.922, 0.969, 0.980, 1.0)               # #EBF7FA, fondo superior cielo-hielo
-FONDO_INFERIOR = (0.961, 0.984, 0.992, 1.0)      # #F5FBFD, fondo inferior del degradado base
-SUPERFICIE = (1.000, 1.000, 1.000, 0.80)         # #FFFFFF (80%), tarjetas de vidrio esmerilado
-SUPERFICIE_2 = (0.918, 0.969, 0.980, 0.88)       # #EAF7FA (88%), superficies secundarias / campos
-SUPERFICIE_LIMPIA = (0.984, 0.996, 1.000, 0.96)  # #FBFEFF (96%), pentagrama y guía («Aero Limpio»)
-SUPERFICIE_CONTROL = (1.000, 1.000, 1.000, 0.78) # #FFFFFF (78%), vidrio plano de controles secundarios
+FONDO = (0.788, 0.933, 0.973, 1.0)               # #C9EEF8, cielo-aqua superior vibrante
+FONDO_INFERIOR = (0.910, 0.980, 0.988, 1.0)      # #E8FAFC, cielo-hielo inferior
+SUPERFICIE = (1.000, 1.000, 1.000, 0.58)         # #FFFFFF (58%), verdadero Liquid Glass
+SUPERFICIE_2 = (0.918, 0.969, 0.984, 0.72)       # #EAF7FB (72%), superficies secundarias / campos
+SUPERFICIE_LIMPIA = (0.984, 0.996, 1.000, 0.90)  # #FBFEFF (90%), pentagrama y guía («Aero Limpio»)
+SUPERFICIE_CONTROL = (1.000, 1.000, 1.000, 0.66) # #FFFFFF (66%), vidrio translúcido de controles
 
-BORDE = (0.765, 0.918, 0.949, 1.0)               # #C3EAF2, borde vítreo luminoso (1.2 dp)
-BORDE_CONTROL = (0.706, 0.851, 0.886, 1.0)       # #B4D9E2, borde limpio de botones secundarios
+BORDE = (0.745, 0.918, 0.957, 0.92)              # borde vítreo exterior luminoso
+BORDE_CONTROL = (0.686, 0.851, 0.894, 0.92)      # borde limpio de botones secundarios
 BORDE_FUERTE = BORDE_CONTROL                     # alias de compatibilidad con .kv y widgets
-BORDE_BRILLO = (1.000, 1.000, 1.000, 0.82)       # destello superior de borde de cristal
+BORDE_BRILLO = (1.000, 1.000, 1.000, 0.85)       # borde interior especular blanco brillante (1.2 dp)
 
-PRIMARIO = (0.047, 0.369, 0.412, 1.0)            # #0C5E69, inicio degradado hero / acento profundo
-PRIMARIO_OSCURO = (0.031, 0.259, 0.294, 1.0)     # #08424B, contraste sobre primario
-PRIMARIO_AQUA = (0.071, 0.710, 0.796, 1.0)       # #12B5CB, aqua vibrante (activos, filtros, hero)
-PRIMARIO_TURQUESA = (0.094, 0.788, 0.847, 1.0)   # #18C9D8, turquesa luminoso (fin hero y halos)
-PRIMARIO_SUAVE = (0.831, 0.957, 0.976, 1.0)      # #D4F4F9, fondos suaves de píldoras activas
+PRIMARIO = (0.043, 0.369, 0.420, 1.0)            # #0B5E6B, acento profundo / inicio hero
+PRIMARIO_OSCURO = (0.027, 0.255, 0.298, 1.0)     # #07414C, contraste alto en títulos
+PRIMARIO_AQUA = (0.000, 0.706, 0.847, 1.0)       # #00B4D8, cian vibrante (Instrumento / Vista / activos)
+PRIMARIO_TURQUESA = (0.094, 0.796, 0.859, 1.0)   # #18CBDB, turquesa luminoso (fin hero y halos)
+PRIMARIO_SUAVE = (0.816, 0.957, 0.984, 0.86)     # #D0F4FB, fondos suaves cian
 SOBRE_PRIMARIO = (1.000, 1.000, 1.000, 1.0)      # #FFFFFF
 
-ESMERALDA = (0.133, 0.788, 0.518, 1.0)           # #22C984, esmeralda vibrante (barras líquidas, CTA)
-ESMERALDA_SUAVE = (0.847, 0.976, 0.922, 1.0)     # #D8F9EB, fondo suave esmeralda
+ESMERALDA = (0.063, 0.788, 0.482, 1.0)           # #10C97B, esmeralda vibrante (Modo / Practicar / acierto)
+ESMERALDA_SUAVE = (0.835, 0.976, 0.918, 0.88)    # #D5F9EA, fondo suave esmeralda
+HOJA_ESMERALDA = (0.094, 0.745, 0.467, 1.0)      # vegetación Frutiger Aero
+HOJA_LIMA = (0.486, 0.855, 0.278, 1.0)           # toque lima translúcido en hojas
 
-ACENTO = (0.949, 0.624, 0.239, 1.0)              # #F29F3D, acento ámbar (gota del logo / avisos)
-ACENTO_SUAVE = (0.996, 0.945, 0.875, 1.0)        # #FEF1DF, fondo suave de avisos
+ACENTO = (0.961, 0.620, 0.043, 1.0)              # #F59E0B, ámbar vibrante (Tempo / avisos)
+ACENTO_SUAVE = (0.996, 0.953, 0.855, 0.90)       # #FEF3DA, fondo suave ámbar
 
-TINTA = (0.063, 0.196, 0.227, 1.0)               # #10323A, títulos y texto principal
-TINTA_SUAVE = (0.290, 0.420, 0.451, 1.0)         # #4A6B73, subtítulos, metadatos, fechas
-TINTA_TENUE = (0.455, 0.569, 0.600, 1.0)         # #749199, placeholders / texto inactivo
+TINTA = (0.047, 0.176, 0.212, 1.0)               # #0C2D36, títulos y texto principal de alto contraste
+TINTA_SUAVE = (0.255, 0.396, 0.435, 1.0)         # #41656F, subtítulos, metadatos, fechas
+TINTA_TENUE = (0.435, 0.557, 0.592, 1.0)         # #6F8E97, placeholders / texto inactivo
 
-CORRECTO = (0.114, 0.678, 0.380, 1.0)            # #1DAD61, nota afinada <= ±25 cents (✓)
-CORRECTO_SUAVE = (0.851, 0.973, 0.906, 1.0)      # #D9F8E7
-DESAFINADO = (0.855, 0.545, 0.086, 1.0)          # #DA8B16, nota desafinada ±25..50 cents (≈)
-DESAFINADO_SUAVE = (0.992, 0.945, 0.851, 1.0)    # #FDF1D9
-ERROR = (0.851, 0.243, 0.212, 1.0)               # #D93E36, nota incorrecta > 50 cents (✗)
-ERROR_SUAVE = (0.988, 0.894, 0.890, 1.0)         # #FCE4E3
-NEUTRO = (0.380, 0.494, 0.525, 1.0)              # #617E86
-NEUTRO_SUAVE = (0.894, 0.941, 0.953, 1.0)        # #E4F0F3
+CORRECTO = (0.063, 0.725, 0.427, 1.0)            # #10B96D, nota afinada <= ±25 cents (✓)
+CORRECTO_SUAVE = (0.843, 0.976, 0.910, 0.92)     # #D7F9E8
+DESAFINADO = (0.878, 0.549, 0.047, 1.0)          # #E08C0C, nota desafinada ±25..50 cents (≈)
+DESAFINADO_SUAVE = (0.996, 0.949, 0.847, 0.92)   # #FEF2D8
+ERROR = (0.859, 0.235, 0.208, 1.0)               # #DB3C35, nota incorrecta > 50 cents (✗)
+ERROR_SUAVE = (0.992, 0.894, 0.890, 0.92)        # #FDE4E3
+NEUTRO = (0.365, 0.482, 0.518, 1.0)              # #5D7B84
+NEUTRO_SUAVE = (0.890, 0.945, 0.961, 0.85)       # #E3F1F5
 
-SOMBRA = (0.047, 0.369, 0.412, 0.12)             # sombra ambiental fría
+SOMBRA = (0.020, 0.320, 0.380, 0.13)             # sombra ambiental fría
 VELO = (0.039, 0.145, 0.169, 0.45)               # fondo frío translúcido de los diálogos
-BRILLO_ESPECULAR = (1.000, 1.000, 1.000, 0.28)   # reflejo superior curvo en botones gel y hero
-HALO_ACTUAL = (0.071, 0.710, 0.796, 0.36)        # resplandor cian vibrante en la nota actual y guía
+BRILLO_ESPECULAR = (1.000, 1.000, 1.000, 0.30)   # reflejo superior curvo en botones gel y hero
+HALO_ACTUAL = (0.000, 0.706, 0.847, 0.38)        # resplandor cian vibrante en la nota actual y guía
 
 # Estado visual del resultado → (color, fondo suave, icono, etiqueta breve)
 ESTADOS = {

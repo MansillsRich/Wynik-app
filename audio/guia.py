@@ -173,3 +173,17 @@ def escribir_wav(ruta: str, guia: GuiaSintetizada) -> str:
         archivo.setframerate(guia.frecuencia_muestreo)
         archivo.writeframes(datos.tobytes())
     return ruta
+
+
+def sintetizar_clic_metronomo(fuerte: bool = False, sample_rate: int = FRECUENCIA_GUIA) -> AudioGuia:
+    """Sintetiza un clic limpio de metrónomo (pulso fuerte en tiempo 1, suave en el resto)."""
+    duracion_s = 0.036
+    n = max(1, int(round(duracion_s * sample_rate)))
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    f0 = 1320.0 if fuerte else 880.0
+    amp = 0.72 if fuerte else 0.46
+    # Ataque instantáneo suave (1 ms) + decaimiento exponencial limpio tipo woodblock
+    ataque = np.minimum(1.0, t / 0.0012)
+    env = ataque * np.exp(-t * (95.0 if fuerte else 110.0))
+    onda = (0.72 * np.sin(2.0 * np.pi * f0 * t) + 0.28 * np.sin(2.0 * np.pi * (f0 * 2.0) * t)) * env * amp
+    return AudioGuia(muestras=onda.astype(np.float32), frecuencia_muestreo=sample_rate)

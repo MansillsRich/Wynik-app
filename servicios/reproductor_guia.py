@@ -77,6 +77,15 @@ class ReproductorGuia:
     def sonando(self) -> bool:
         return self.estado == SONANDO
 
+    def establecer_volumen(self, volumen: float) -> None:
+        """Ajusta el volumen del sonido (`0.0` a `1.0`) si el backend lo soporta."""
+        v = max(0.0, min(1.0, float(volumen)))
+        if self.sonido is not None and hasattr(self.sonido, "volume"):
+            try:
+                self.sonido.volume = v
+            except Exception:  # noqa: BLE001
+                pass
+
     # ------------------------------------------------------------------ acciones
     def reproducir(self) -> None:
         if self.sonido is None or self.estado == SONANDO:
