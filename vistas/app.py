@@ -19,6 +19,7 @@ superpuestos, avisos «[Factory] Ignored class … re-declaration»).
 
 import datetime
 import os
+from pathlib import Path
 import struct
 import threading
 import time
@@ -75,12 +76,12 @@ from .screens import (
 from .widgets import PartituraWidget, GuiaInstrumentoWidget, PartituraSimpleWidget
 from .dialogs import abrir_selector_de_archivo
 
-_VISTAS_DIR = os.path.dirname(os.path.abspath(__file__))
-KV_PATH = os.path.join(_VISTAS_DIR, "wynik.kv")
-KV_COMPONENTES = os.path.join(_VISTAS_DIR, "componentes.kv")
-ASSETS_DIR = os.path.join(_VISTAS_DIR, "assets")
-ICONO_APP_PATH = os.path.join(ASSETS_DIR, "wynik_isotipo.png")
-LOGO_BLANCO_PATH = os.path.join(ASSETS_DIR, "wynik_logo_blanco.png")
+_VISTAS_DIR = Path(__file__).resolve().parent
+KV_PATH = str(_VISTAS_DIR / "wynik.kv")
+KV_COMPONENTES = str(_VISTAS_DIR / "componentes.kv")
+ASSETS_DIR = str(_VISTAS_DIR / "assets")
+ICONO_APP_PATH = str(_VISTAS_DIR / "assets" / "wynik_isotipo.png")
+LOGO_BLANCO_PATH = str(_VISTAS_DIR / "assets" / "wynik_logo_blanco.png")
 # Profundidad de cada pantalla: decide el sentido de la transición (adelante / atrás).
 PROFUNDIDAD = {"menu": 0, "elegir_partitura": 1, "progreso": 1, "ajustes": 2,
                "ajustes_inicio": 2, "interprete": 3, "partitura_simple": 3}
@@ -129,11 +130,12 @@ def _resolver_icono_ventana(ruta: str) -> str | None:
                     not os.path.isfile(destino)
                     or os.path.getmtime(destino) < os.path.getmtime(ruta)
                 ):
+                    filtro = getattr(getattr(Image, "Resampling", Image), "LANCZOS", 1)
                     with Image.open(ruta) as img:
-                        img.resize((512, 512), Image.Resampling.LANCZOS).save(destino, "PNG")
+                        img.resize((512, 512), filtro).save(destino, "PNG")
                 return destino
             except Exception:  # noqa: BLE001
-                return None
+                return ruta
     return ruta
 
 
@@ -217,6 +219,8 @@ class WynikApp(MDApp):
     progreso_historial = ListProperty([])
     ruta_isotipo = StringProperty("")
     ruta_logo_blanco = StringProperty("")
+    safe_top = NumericProperty(0.0)
+    safe_bottom = NumericProperty(0.0)
     microfono_disponible = BooleanProperty(False)
     texto_pie_inicio = StringProperty("Micrófono listo · La4 = 440 Hz")
     busqueda_partituras = StringProperty("")
@@ -261,10 +265,9 @@ class WynikApp(MDApp):
         icono_ventana = _resolver_icono_ventana(ICONO_APP_PATH)
         if icono_ventana:
             self.icon = icono_ventana
-            self.ruta_isotipo = icono_ventana
-        else:
-            self.ruta_isotipo = ""
+        self.ruta_isotipo = ICONO_APP_PATH if os.path.isfile(ICONO_APP_PATH) else ""
         self.ruta_logo_blanco = LOGO_BLANCO_PATH if os.path.isfile(LOGO_BLANCO_PATH) else ""
+        self._actualizar_safe_areas_ios()
         self.theme_cls.theme_style = "Light"
         self.theme_cls.primary_palette = "Teal"
         registrar_fuentes(self.theme_cls)
@@ -341,6 +344,8 @@ class WynikApp(MDApp):
             self._solicitar_permisos_android()
         elif platform == "ios":
             self._configurar_ios()
+            Window.bind(size=self._actualizar_safe_areas_ios)
+            Clock.schedule_once(self._actualizar_safe_areas_ios, 0.1)
         self._refrescar_lista_partituras(animar=False)
         self._actualizar_textos_configuracion()
         self.refrescar_inicio()
@@ -385,6 +390,81 @@ class WynikApp(MDApp):
             UIApplication.sharedApplication().setIdleTimerDisabled_(True)
         except Exception as error:  # noqa: BLE001
             print(f"[Wynik] idleTimerDisabled iOS: {error}")
+        self._actualizar_safe_areas_ios()
+
+    def _actualizar_safe_areas_ios(self, *_args):
+        """Calcula `safe_top` y `safe_bottom` reales desde UIKit `safeAreaInsets` en iOS."""
+        try:
+            from kivy.utils import platform
+        except Exception:  # noqa: BLE001
+            return
+        if platform != "ios":
+            self.safe_top = 0.0
+            self.safe_bottom = 0.0
+            return
+
+        from kivy.metrics import Metrics, dp
+        fallback_top = float(dp(54))
+        fallback_bottom = float(dp(24))
+
+        def _prop(obj, nombre):
+            val = getattr(obj, nombre, None)
+            return val() if callable(val) else val
+
+        top_pts = 0.0
+        bottom_pts = 0.0
+        leido = False
+        try:
+            from pyobjus import autoclass
+            UIApplication = autoclass("UIApplication")
+            app_ios = UIApplication.sharedApplication()
+            ventana = None
+
+            # 1) Preferir UIWindowScene activa vía connectedScenes (iOS 13+)
+            scenes = _prop(app_ios, "connectedScenes")
+            if scenes is not None:
+                all_objs = _prop(scenes, "allObjects")
+                if all_objs is not None:
+                    for i in range(int(all_objs.count())):
+                        sc = all_objs.objectAtIndex_(i)
+                        ws = _prop(sc, "windows")
+                        if ws is not None:
+                            for j in range(int(ws.count())):
+                                w = ws.objectAtIndex_(j)
+                                if bool(_prop(w, "isKeyWindow")):
+                                    ventana = w
+                                    break
+                                if ventana is None:
+                                    ventana = w
+                        if ventana is not None and bool(_prop(ventana, "isKeyWindow")):
+                            break
+
+            # 2) Respaldo: keyWindow / windows directo en UIApplication
+            if ventana is None:
+                ventana = _prop(app_ios, "keyWindow")
+            if ventana is None:
+                ws = _prop(app_ios, "windows")
+                if ws is not None and int(ws.count()) > 0:
+                    ventana = ws.objectAtIndex_(0)
+
+            if ventana is not None:
+                insets = _prop(ventana, "safeAreaInsets")
+                if insets is not None:
+                    top_pts = float(getattr(insets, "top", 0.0) or 0.0)
+                    bottom_pts = float(getattr(insets, "bottom", 0.0) or 0.0)
+                    leido = True
+        except Exception as error:  # noqa: BLE001
+            print(f"[Wynik] safeAreaInsets iOS fallback: {error}")
+
+        densidad = float(getattr(Metrics, "density", 1.0) or 1.0)
+        if leido and (top_pts > 0.0 or bottom_pts > 0.0):
+            self.safe_top = top_pts * densidad
+            self.safe_bottom = bottom_pts * densidad
+        else:
+            from kivy.core.window import Window
+            es_apaisado = Window.width > Window.height
+            self.safe_top = float(dp(12)) if es_apaisado else fallback_top
+            self.safe_bottom = float(dp(20)) if es_apaisado else fallback_bottom
 
     def _asegurar_permiso_microfono(self, al_conceder=None) -> bool:
         from kivy.utils import platform

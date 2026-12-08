@@ -344,8 +344,8 @@
 
 <BarraSuperior>:
     size_hint_y: None
-    height: dp(T.ALTO_BARRA)
-    padding: dp(8), dp(8)
+    height: dp(T.ALTO_BARRA) + app.safe_top
+    padding: [dp(8), dp(8) + app.safe_top, dp(8), dp(8)]
     spacing: dp(4)
     canvas.before:
         Color:
@@ -379,8 +379,8 @@
 <BarraAccion@BoxLayout>:
     ancho_max: dp(T.ANCHO_CONTENIDO)
     size_hint_y: None
-    height: dp(76)
-    padding: [max(dp(16), (self.width - self.ancho_max) / 2), dp(14)]
+    height: dp(76) + app.safe_bottom
+    padding: [max(dp(16), (self.width - self.ancho_max) / 2), dp(14), max(dp(16), (self.width - self.ancho_max) / 2), dp(14) + app.safe_bottom]
     spacing: dp(10)
     canvas.before:
         Color:
