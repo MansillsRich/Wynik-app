@@ -400,9 +400,21 @@ class WynikApp(MDApp):
         if screen_name == "ajustes" and actual != "ajustes":
             self.pantalla_anterior = actual
         transicion = getattr(self.root, "transition", None)
-        if transicion is not None and hasattr(transicion, "direction"):
-            adelante = PROFUNDIDAD.get(screen_name, 0) >= PROFUNDIDAD.get(actual, 0)
-            transicion.direction = "left" if adelante else "right"
+        if transicion is not None:
+            if hasattr(transicion, "duration"):
+                transicion.duration = tema.DURACION_TRANSICION
+            if hasattr(transicion, "direction"):
+                adelante = PROFUNDIDAD.get(screen_name, 0) >= PROFUNDIDAD.get(actual, 0)
+                transicion.direction = "left" if adelante else "right"
+        if screen_name != actual and self._con_interfaz:
+            try:
+                destino = self.root.get_screen(screen_name)
+                from kivy.animation import Animation
+                Animation.cancel_all(destino, "opacity")
+                destino.opacity = 0.86
+                Animation(opacity=1.0, d=0.22, t="out_cubic").start(destino)
+            except Exception:
+                pass
         self.root.current = screen_name
 
     def _mensaje(self, texto: str):
@@ -2191,6 +2203,25 @@ class WynikApp(MDApp):
         self.texto_resultado, self.icono_resultado, self.color_resultado = texto, icono, color
         self.clave_resultado = clave
         self._actualizar_progreso_texto()
+        self._reaccionar_practica(es_acierto=(estado is EstadoNota.CORRECTA))
+
+    def _reaccionar_practica(self, es_acierto: bool = False):
+        """Dispara reactividad visual breve en el pentagrama y la cuerda activa al evaluar una nota."""
+        if not self._con_interfaz or self.root is None:
+            return
+        try:
+            scr = self.root.get_screen("interprete")
+        except Exception:
+            return
+        partitura = scr.ids.get("partitura_widget")
+        if partitura is not None:
+            if es_acierto and hasattr(partitura, "destellar_acierto"):
+                partitura.destellar_acierto()
+            elif hasattr(partitura, "pulsar_actual"):
+                partitura.pulsar_actual()
+        guia = scr.ids.get("guia_instrumento_widget")
+        if guia is not None and hasattr(guia, "pulsar_cuerda"):
+            guia.pulsar_cuerda(es_acierto=es_acierto)
 
     def _avanzar_a(self, indice: int):
         self.indice_actual = indice

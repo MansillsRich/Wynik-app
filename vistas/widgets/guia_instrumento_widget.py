@@ -16,18 +16,34 @@ aplicación a partir de la altura sonora y de la afinación configurada).
 - {"tipo": "vacio", "mensaje": "…"}
 """
 
+import math
+
+from kivy.animation import Animation
 from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
 from kivy.metrics import dp
-from kivy.properties import BooleanProperty, DictProperty
+from kivy.properties import BooleanProperty, DictProperty, NumericProperty
 from kivy.uix.widget import Widget
 
 from nucleo.digitacion import es_tecla_negra
 from nucleo.musica import Altura
 
 from .. import tema
+from ..componentes import textura_degradado
 from . import dibujo
 
 INCRUSTACIONES = {3, 5, 7, 9, 15, 17, 19, 21}
+
+# Tonos de madera cálida y metales del diapasón (estilo practica_movil.jpg)
+MADERA_OSCURA = (0.235, 0.137, 0.094, 1.0)
+MADERA_CLARA = (0.376, 0.224, 0.145, 1.0)
+MADERA_VETA = (0.165, 0.090, 0.058, 0.34)
+CEJUELA = (0.955, 0.929, 0.855, 1.0)
+CEJUELA_BORDE = (0.760, 0.710, 0.610, 1.0)
+TRASTE_METAL = (0.780, 0.810, 0.840, 0.95)
+TRASTE_BRILLO = (1.000, 1.000, 1.000, 0.52)
+NACAR = (0.930, 0.955, 0.965, 0.88)
+CUERDA_BRONCE = (0.780, 0.625, 0.435, 0.95)
+CUERDA_ACERO = (0.880, 0.915, 0.945, 0.95)
 
 
 def _nombre(midi: int, solfeo: bool, octava: bool = True) -> str:
@@ -41,11 +57,56 @@ def _nombre(midi: int, solfeo: bool, octava: bool = True) -> str:
 class GuiaInstrumentoWidget(Widget):
     modelo = DictProperty({"tipo": "vacio", "mensaje": ""})
     solfeo = BooleanProperty(False)
+    energia_cuerda = NumericProperty(0.0)
+    destello_acierto = NumericProperty(0.0)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.bind(pos=self.redibujar, size=self.redibujar, modelo=self.redibujar,
-                  solfeo=self.redibujar)
+        self.bind(
+            pos=self.redibujar,
+            size=self.redibujar,
+            modelo=self.redibujar,
+            solfeo=self.redibujar,
+            energia_cuerda=self.redibujar,
+            destello_acierto=self.redibujar,
+        )
+
+    def pulsar_cuerda(self, es_acierto: bool = False):
+        """Dispara una vibración y destello luminoso breve en la cuerda activa al detectar audio."""
+        Animation.cancel_all(self, "energia_cuerda", "destello_acierto")
+        self.energia_cuerda = 1.0
+        Animation(energia_cuerda=0.0, d=0.38, t="out_cubic").start(self)
+        if es_acierto:
+            self.destello_acierto = 1.0
+            Animation(destello_acierto=0.0, d=0.42, t="out_cubic").start(self)
+
+    @staticmethod
+    def _dibujar_orbe_turquesa(x: float, y: float, radio: float, energia: float = 0.0, acierto: float = 0.0):
+        """Orbe turquesa brillante con aura luminosa y reflejo especular superior."""
+        c_aura = tema.ESMERALDA if acierto > 0.2 else tema.PRIMARIO_TURQUESA
+        c_nucleo = tema.ESMERALDA if acierto > 0.35 else tema.PRIMARIO_AQUA
+        escala = 1.0 + 0.16 * energia
+        r_ext = radio * 1.95 * escala
+        Color(*tema.con_alfa(c_aura, 0.16 + 0.14 * energia))
+        Ellipse(pos=(x - r_ext, y - r_ext), size=(2 * r_ext, 2 * r_ext))
+        r_mid = radio * 1.42 * escala
+        Color(*tema.con_alfa(c_aura, 0.34 + 0.18 * energia))
+        Ellipse(pos=(x - r_mid, y - r_mid), size=(2 * r_mid, 2 * r_mid))
+        # Esfera turquesa vibrante
+        Color(*c_nucleo)
+        Ellipse(pos=(x - radio, y - radio), size=(2 * radio, 2 * radio))
+        # Núcleo interior más luminoso
+        Color(*tema.con_alfa(tema.PRIMARIO_TURQUESA, 0.72))
+        Ellipse(pos=(x - radio * 0.76, y - radio * 0.76), size=(1.52 * radio, 1.52 * radio))
+        # Reflejo especular curvo superior izquierdo
+        Color(1.0, 1.0, 1.0, 0.85)
+        Ellipse(
+            pos=(x - radio * 0.56, y + radio * 0.16),
+            size=(radio * 0.92, radio * 0.52),
+        )
+        # Borde cristalino luminoso
+        Color(1.0, 1.0, 1.0, 0.82)
+        Line(circle=(x, y, radio), width=dp(1.2))
 
     @staticmethod
     def _dibujar_halo_punto(x: float, y: float, radio: float):
@@ -78,58 +139,140 @@ class GuiaInstrumentoWidget(Widget):
                              max(dp(11), min(dp(15), self.height * 0.1)), dibujo.TINTA_SUAVE)
 
     # ------------------------------------------------------------------------------------
-    #  Guitarra
+    #  Guitarra (diapasón madera cálida + cejuela + trastes metálicos + haz luminoso)
     # ------------------------------------------------------------------------------------
     def _rejilla(self, primer_traste: int, n_trastes: int, afinacion, marcas_izquierda=None,
                  cuerda_resaltada: int | None = None):
-        """Dibuja cuerdas y trastes; devuelve una función (cuerda, traste) → (x, y)."""
-        # El diapasón no crece sin límite: en ventanas grandes se centra con proporciones fijas.
-        separacion = min((self.height - dp(34)) / 5.0, dp(30))
+        """Dibuja el diapasón de madera cálida, cejuela, trastes metálicos y cuerdas diferenciadas;
+        devuelve (funcion_posicion, separacion, tam_fuente)."""
+        separacion = min((self.height - dp(38)) / 5.0, dp(29))
         alto = 5 * separacion
         abajo = self.center_y - alto / 2 + dp(6)
         arriba = abajo + alto
-        ancho_util = min(self.width - dp(48), dp(120) * n_trastes)
-        izquierda = self.center_x - ancho_util / 2 + dp(14)
-        derecha = izquierda + ancho_util - dp(14)
+        ancho_util = min(self.width - dp(44), dp(122) * n_trastes)
+        izquierda = self.center_x - ancho_util / 2 + dp(18)
+        derecha = izquierda + ancho_util - dp(16)
         ancho_traste = (derecha - izquierda) / n_trastes
         tam = max(dp(10), min(dp(14), separacion * 0.8))
+        pad_y = max(dp(6), separacion * 0.36)
+        y_madera = abajo - pad_y
+        h_madera = alto + 2 * pad_y
 
         def y_cuerda(cuerda):
             return arriba - (cuerda - 1) * separacion
 
-        Color(*dibujo.TINTA_SUAVE)
+        # 1. Sombra suave bajo el mástil
+        Color(0.06, 0.12, 0.14, 0.18)
+        RoundedRectangle(
+            pos=(izquierda - dp(4), y_madera - dp(2.5)),
+            size=(derecha - izquierda + dp(8), h_madera),
+            radius=[dp(7)],
+        )
+
+        # 2. Diapasón de madera cálida con degradado vertical y veta sutil
+        tex_madera = textura_degradado(MADERA_CLARA, MADERA_OSCURA, "vertical")
+        if tex_madera is not None:
+            Color(1.0, 1.0, 1.0, 1.0)
+            RoundedRectangle(
+                pos=(izquierda - dp(2), y_madera),
+                size=(derecha - izquierda + dp(4), h_madera),
+                radius=[dp(6)],
+                texture=tex_madera,
+            )
+        else:
+            Color(*MADERA_CLARA)
+            RoundedRectangle(
+                pos=(izquierda - dp(2), y_madera),
+                size=(derecha - izquierda + dp(4), h_madera),
+                radius=[dp(6)],
+            )
+        # Vetas horizontales sutiles de la madera
+        Color(*MADERA_VETA)
+        for v in range(7):
+            yv = y_madera + h_madera * (0.12 + 0.13 * v)
+            Line(points=[izquierda, yv, derecha, yv], width=dp(0.9))
+        # Ribete claro superior/inferior del mástil (binding)
+        Color(0.92, 0.86, 0.78, 0.55)
+        Line(points=[izquierda, y_madera + h_madera - dp(0.8), derecha, y_madera + h_madera - dp(0.8)], width=dp(1.1))
+        Line(points=[izquierda, y_madera + dp(0.8), derecha, y_madera + dp(0.8)], width=dp(1.1))
+
+        # 3. Incrustaciones de nácar y números de traste
         for indice in range(n_trastes):
             traste = primer_traste + indice
             x = izquierda + (indice + 0.5) * ancho_traste
             if traste in INCRUSTACIONES:
-                Ellipse(pos=(x - dp(3), abajo + alto / 2 - dp(3)), size=(dp(6), dp(6)))
+                Color(*NACAR)
+                Ellipse(pos=(x - dp(3.8), abajo + alto / 2 - dp(3.8)), size=(dp(7.6), dp(7.6)))
+                Color(1.0, 1.0, 1.0, 0.7)
+                Ellipse(pos=(x - dp(2.0), abajo + alto / 2 - dp(0.5)), size=(dp(2.4), dp(2.0)))
             elif traste == 12:
-                Ellipse(pos=(x - dp(3), abajo + alto * 0.3 - dp(3)), size=(dp(6), dp(6)))
-                Ellipse(pos=(x - dp(3), abajo + alto * 0.7 - dp(3)), size=(dp(6), dp(6)))
-            dibujo.texto(str(traste), x, abajo - dp(12), tam * 0.85, dibujo.TINTA_SUAVE)
-        Color(*tema.con_alfa(dibujo.TINTA, 0.85))
+                for frac in (0.30, 0.70):
+                    Color(*NACAR)
+                    Ellipse(pos=(x - dp(3.5), abajo + alto * frac - dp(3.5)), size=(dp(7.0), dp(7.0)))
+            dibujo.texto(str(traste), x, y_madera - dp(10), tam * 0.84, dibujo.TINTA_SUAVE)
+
+        # 4. Trastes metálicos y cejuela clara (traste 0)
         for indice in range(n_trastes + 1):
             x = izquierda + indice * ancho_traste
-            ancho = dp(2.5) if (indice == 0 and primer_traste == 1) else dp(0.8)
-            Line(points=[x, abajo, x, arriba], width=ancho)
+            if indice == 0 and primer_traste == 1:
+                # Cejuela de hueso/marfil clara
+                Color(*CEJUELA)
+                RoundedRectangle(pos=(x - dp(3.2), y_madera + dp(0.5)), size=(dp(6.4), h_madera - dp(1.0)), radius=[dp(2)])
+                Color(*CEJUELA_BORDE)
+                Line(rounded_rectangle=(x - dp(3.2), y_madera + dp(0.5), dp(6.4), h_madera - dp(1.0), dp(2)), width=dp(0.8))
+            else:
+                # Traste metálico con brillo especular
+                Color(0.10, 0.06, 0.04, 0.45)
+                Line(points=[x + dp(1.1), y_madera + dp(1), x + dp(1.1), y_madera + h_madera - dp(1)], width=dp(1.4))
+                Color(*TRASTE_METAL)
+                Line(points=[x, y_madera + dp(1), x, y_madera + h_madera - dp(1)], width=dp(1.5))
+                Color(*TRASTE_BRILLO)
+                Line(points=[x - dp(0.5), y_madera + dp(2), x - dp(0.5), y_madera + h_madera - dp(2)], width=dp(0.7))
+
+        # 5. Cuerdas diferenciadas + haz luminoso reactivo en la cuerda activa
+        energia = max(0.0, min(1.0, float(self.energia_cuerda)))
+        acierto = max(0.0, min(1.0, float(self.destello_acierto)))
         for cuerda in range(1, 7):
             y = y_cuerda(cuerda)
-            if cuerda_resaltada == cuerda:
-                Color(*tema.HALO_ACTUAL)
-                Line(points=[izquierda, y, derecha, y], width=dp(3.4))
-                Color(*tema.PRIMARIO_AQUA)
-                Line(points=[izquierda, y, derecha, y], width=dp(0.8 + 0.18 * cuerda))
+            grosor = dp(0.65 + 0.22 * cuerda)
+            es_activa = cuerda_resaltada == cuerda
+            # Sombra sutil bajo cada cuerda
+            Color(0.08, 0.04, 0.02, 0.42)
+            Line(points=[izquierda - dp(2), y - dp(1.0), derecha, y - dp(1.0)], width=grosor)
+            if es_activa:
+                c_haz = tema.ESMERALDA if acierto > 0.25 else tema.PRIMARIO_TURQUESA
+                # Haz luminoso difuso a lo largo de toda la cuerda activa
+                Color(*tema.con_alfa(c_haz, 0.24 + 0.24 * energia))
+                Line(points=[izquierda - dp(2), y, derecha, y], width=dp(7.0 + 4.0 * energia))
+                Color(*tema.con_alfa(c_haz, 0.52 + 0.30 * energia))
+                Line(points=[izquierda - dp(2), y, derecha, y], width=dp(3.2 + 1.8 * energia))
+                # Vibración luminosa cuando suena la nota
+                if energia > 0.02:
+                    pts = []
+                    pasos = 18
+                    amp_vib = dp(2.8) * energia
+                    for idx_p in range(pasos + 1):
+                        u = idx_p / pasos
+                        px = izquierda + (derecha - izquierda) * u
+                        py = y + math.sin(u * math.pi * 3.0 + energia * 14.0) * amp_vib * math.sin(u * math.pi)
+                        pts.extend((px, py))
+                    Color(1.0, 1.0, 1.0, 0.90)
+                    Line(points=pts, width=max(dp(1.2), grosor))
+                else:
+                    Color(0.86, 0.99, 1.0, 0.96)
+                    Line(points=[izquierda - dp(2), y, derecha, y], width=max(dp(1.2), grosor))
             else:
-                Color(*tema.con_alfa(dibujo.TINTA, 0.82))
-                Line(points=[izquierda, y, derecha, y], width=dp(0.5 + 0.18 * cuerda))
+                color_cuerda = CUERDA_BRONCE if cuerda >= 4 else CUERDA_ACERO
+                Color(*color_cuerda)
+                Line(points=[izquierda - dp(2), y, derecha, y], width=grosor)
+
             nombre = _nombre(afinacion[cuerda - 1], self.solfeo, octava=False)
-            color_txt = tema.PRIMARIO_AQUA if cuerda_resaltada == cuerda else dibujo.TINTA_SUAVE
-            dibujo.texto(nombre, izquierda - dp(24), y, tam * 0.85, color_txt,
-                         negrita=(cuerda_resaltada == cuerda))
+            color_txt = tema.PRIMARIO_AQUA if es_activa else dibujo.TINTA_SUAVE
+            dibujo.texto(nombre, izquierda - dp(22), y, tam * 0.85, color_txt, negrita=es_activa)
 
         def posicion(cuerda, traste):
             if traste == 0:
-                return izquierda - dp(10), y_cuerda(cuerda)
+                return izquierda, y_cuerda(cuerda)
             return izquierda + (traste - primer_traste + 0.5) * ancho_traste, y_cuerda(cuerda)
 
         return posicion, separacion, tam
@@ -154,26 +297,18 @@ class GuiaInstrumentoWidget(Widget):
         alternativas = [tuple(a) for a in modelo.get("alternativas", [])]
         primer, n = self._ventana([traste])
         punto, separacion, tam = self._rejilla(primer, n, afinacion, cuerda_resaltada=cuerda)
-        radio = max(dp(6), separacion * 0.42)
+        radio = max(dp(6.5), separacion * 0.44)
         for c, t in alternativas:
             if t == 0 or primer <= t < primer + n:
                 x, y = punto(c, t)
-                Color(*dibujo.TINTA_SUAVE)
-                Line(circle=(x, y, radio * 0.8), width=dp(1))
+                Color(1.0, 1.0, 1.0, 0.45)
+                Line(circle=(x, y, radio * 0.72), width=dp(1.1))
         x, y = punto(cuerda, traste)
-        self._dibujar_halo_punto(x, y, radio)
-        if traste == 0:
-            Color(*tema.SUPERFICIE_LIMPIA)
-            Ellipse(pos=(x - radio * 0.78, y - radio * 0.78), size=(1.56 * radio, 1.56 * radio))
-            Color(*tema.PRIMARIO_AQUA)
-            Line(circle=(x, y, radio * 0.78), width=dp(1.8))
-        else:
-            Color(*tema.PRIMARIO_AQUA)
-            Ellipse(pos=(x - radio, y - radio), size=(2 * radio, 2 * radio))
-            Color(*tema.PRIMARIO)
-            Line(circle=(x, y, radio), width=dp(1.0))
-            if dedo:
-                dibujo.texto(str(dedo), x, y, tam, tema.SOBRE_PRIMARIO, negrita=True)
+        energia = max(0.0, min(1.0, float(self.energia_cuerda)))
+        acierto = max(0.0, min(1.0, float(self.destello_acierto)))
+        self._dibujar_orbe_turquesa(x, y, radio, energia=energia, acierto=acierto)
+        if traste > 0 and dedo:
+            dibujo.texto(str(dedo), x, y, tam * 0.92, tema.SOBRE_PRIMARIO, negrita=True)
 
     def _acorde(self, modelo):
         afinacion = modelo.get("afinacion") or (64, 59, 55, 50, 45, 40)

@@ -23,11 +23,18 @@ ScreenManager:
 <Screen>:
     canvas.before:
         Color:
-            rgba: (1, 1, 1, 1) if textura_degradado(T.FONDO, T.FONDO_INFERIOR, "vertical") else T.FONDO
+            rgba: (1, 1, 1, 1) if (T.FONDO_AERO_PATH or textura_degradado(T.FONDO, T.FONDO_INFERIOR, "vertical")) else T.FONDO
         Rectangle:
             pos: self.pos
             size: self.size
-            texture: textura_degradado(T.FONDO, T.FONDO_INFERIOR, "vertical")
+            source: T.FONDO_AERO_PATH
+            texture: None if T.FONDO_AERO_PATH else textura_degradado(T.FONDO, T.FONDO_INFERIOR, "vertical")
+        # Velo cristalino muy suave para mantener contraste alto sobre el fondo líquido
+        Color:
+            rgba: (1.0, 1.0, 1.0, 0.14) if T.FONDO_AERO_PATH else (0, 0, 0, 0)
+        Rectangle:
+            pos: self.pos
+            size: self.size
 
 # ------------------------------------------------------------------------------------------
 #  Componentes compuestos Neo-Frutiger Aero (Inicio, Cabeceras y Biblioteca)
@@ -92,33 +99,42 @@ ScreenManager:
 
 <MosaicoInicio@TarjetaPulsable>:
     icono: ""
+    imagen: ""
     texto: ""
     detalle: ""
     acento_esmeralda: False
     orientation: "vertical"
-    padding: dp(14), dp(16)
-    spacing: dp(8)
+    padding: dp(14), dp(14)
+    spacing: dp(6)
     AnchorLayout:
         size_hint_y: None
-        height: dp(50)
+        height: dp(54)
+        Image:
+            source: root.imagen
+            mipmap: True
+            fit_mode: "contain"
+            size_hint: None, None
+            size: (dp(52), dp(52)) if root.imagen else (0, 0)
+            opacity: 1 if root.imagen else 0
         Widget:
             size_hint: None, None
-            size: dp(48), dp(48)
+            size: (0, 0) if root.imagen else (dp(48), dp(48))
+            opacity: 0 if root.imagen else 1
             canvas.before:
                 Color:
-                    rgba: T.ESMERALDA_SUAVE if root.acento_esmeralda else T.PRIMARIO_SUAVE
+                    rgba: (T.ESMERALDA_SUAVE if root.acento_esmeralda else T.PRIMARIO_SUAVE) if not root.imagen else (0, 0, 0, 0)
                 RoundedRectangle:
                     pos: self.pos
                     size: self.size
                     radius: [dp(15)]
                 Color:
-                    rgba: 1, 1, 1, 0.55
+                    rgba: (1, 1, 1, 0.55) if not root.imagen else (0, 0, 0, 0)
                 RoundedRectangle:
                     pos: self.x + dp(3), self.y + self.height * 0.54
                     size: self.width - dp(6), self.height * 0.36
                     radius: [dp(11), dp(11), dp(4), dp(4)]
                 Color:
-                    rgba: T.con_alfa(T.ESMERALDA if root.acento_esmeralda else T.PRIMARIO_AQUA, 0.45)
+                    rgba: T.con_alfa(T.ESMERALDA if root.acento_esmeralda else T.PRIMARIO_AQUA, 0.45) if not root.imagen else (0, 0, 0, 0)
                 Line:
                     rounded_rectangle: (self.x, self.y, self.width, self.height, dp(15))
                     width: dp(1)
@@ -128,6 +144,7 @@ ScreenManager:
                 font_size: sp(24)
                 pos: self.parent.pos
                 size: self.parent.size
+                opacity: 0 if root.imagen else 1
     Etiqueta:
         text: root.texto
         font_name: T.FUENTE_ROTULO
@@ -140,6 +157,48 @@ ScreenManager:
         halign: "center"
         lineas: 2
         visible: bool(root.detalle)
+
+<OpcionInstrumento@TarjetaPulsable>:
+    texto: ""
+    dibujo: "guitarra"
+    activa: False
+    orientation: "horizontal"
+    size_hint_y: None
+    height: dp(56)
+    radio: dp(15)
+    padding: dp(12), dp(6), dp(8), dp(6)
+    spacing: dp(8)
+    fondo: T.con_alfa(T.PRIMARIO_SUAVE, 0.88) if self.activa else T.SUPERFICIE_CONTROL
+    borde: T.PRIMARIO_AQUA if self.activa else T.BORDE_CONTROL
+    canvas.before:
+        Color:
+            rgba: T.con_alfa(T.PRIMARIO_TURQUESA, 0.22) if self.activa else (0, 0, 0, 0)
+        Line:
+            rounded_rectangle: (self.x - dp(1.5), self.y - dp(1.5), self.width + dp(3), self.height + dp(3), dp(16.5))
+            width: dp(2.2)
+    Icono:
+        icono: "check-circle" if root.activa else "circle-outline"
+        color: T.PRIMARIO_AQUA if root.activa else T.TINTA_TENUE
+        font_size: sp(19)
+        size_hint: None, None
+        size: dp(22), dp(22)
+        pos_hint: {"center_y": .5}
+    Label:
+        text: root.texto
+        font_name: T.FUENTE_TEXTO
+        bold: root.activa
+        font_size: sp(13.5 * app.escala_fuente)
+        color: T.PRIMARIO_OSCURO if root.activa else T.TINTA
+        halign: "left"
+        valign: "middle"
+        text_size: self.size
+        shorten: True
+    DibujoInstrumento:
+        instrumento: root.dibujo
+        color: T.con_alfa(T.PRIMARIO_AQUA if root.activa else T.TINTA_SUAVE, 0.52 if root.activa else 0.36)
+        size_hint: None, None
+        size: dp(42), dp(42)
+        pos_hint: {"center_y": .5}
 
 <TarjetaPartituraAero>:
     orientation: "horizontal"
@@ -387,11 +446,12 @@ ScreenManager:
             Contenido:
                 ancho_max: dp(920)
                 spacing: dp(14)
-                # Tarjeta hero con degradado PRIMARIO -> PRIMARIO_AQUA y reflejo superior
+                # Tarjeta hero con degradado diagonal petróleo -> aqua -> turquesa y reflejo curvo
                 SuperficieGel:
                     id: portada_tarjeta
                     color_inicio: T.PRIMARIO
-                    color_fin: T.PRIMARIO_AQUA
+                    color_fin: T.PRIMARIO_TURQUESA
+                    orientacion_degradado: "diagonal"
                     radio: dp(T.RADIO_HERO)
                     sombra: True
                     orientation: "horizontal" if self.width > dp(580) else "vertical"
@@ -418,27 +478,27 @@ ScreenManager:
                             valign: "middle"
                             canvas.before:
                                 Color:
-                                    rgba: T.con_alfa(T.SOBRE_PRIMARIO, 0.16)
+                                    rgba: T.con_alfa(T.SOBRE_PRIMARIO, 0.18)
                                 RoundedRectangle:
                                     pos: self.pos
                                     size: self.size
                                     radius: [self.height / 2]
                                 Color:
-                                    rgba: T.con_alfa(T.SOBRE_PRIMARIO, 0.38)
+                                    rgba: T.con_alfa(T.SOBRE_PRIMARIO, 0.48)
                                 Line:
                                     rounded_rectangle: (self.x, self.y, self.width, self.height, self.height / 2)
-                                    width: dp(1)
+                                    width: dp(1.1)
                         Etiqueta:
                             text: app.ultima_partitura or "Practica con tu instrumento"
                             font_name: T.FUENTE_TITULO
-                            font_size: sp((25 if portada_tarjeta.orientation == "horizontal" else 22) * app.escala_fuente)
+                            font_size: sp((26 if portada_tarjeta.orientation == "horizontal" else 23) * app.escala_fuente)
                             bold: True
                             lineas: 2
                             color: T.SOBRE_PRIMARIO
                         Etiqueta:
                             text: app.texto_ultima if app.ultima_partitura else "Wynik escucha cada nota y te dice si es la correcta"
                             font_size: sp((T.T_SECUNDARIO + 1) * app.escala_fuente)
-                            color: T.con_alfa(T.SOBRE_PRIMARIO, 0.88)
+                            color: T.con_alfa(T.SOBRE_PRIMARIO, 0.90)
                             lineas: 3
                         Widget:
                             size_hint_y: None
@@ -453,8 +513,8 @@ ScreenManager:
                         id: portada
                         animar: True
                         size_hint_y: None
-                        height: dp(164) if portada_tarjeta.orientation == "horizontal" else dp(128)
-                        size_hint_x: 0.92 if portada_tarjeta.orientation == "horizontal" else 1
+                        height: dp(180) if portada_tarjeta.orientation == "horizontal" else dp(148)
+                        size_hint_x: 0.96 if portada_tarjeta.orientation == "horizontal" else 1
 
                 # Franja vítrea de 3 pasos (1. Importa -> 2. Elige -> 3. Toca y afina)
                 Superficie:
@@ -525,30 +585,34 @@ ScreenManager:
                                 size_hint_x: None
                                 width: self.texture_size[0]
 
-                # 4 mosaicos vítreos: 4 columnas en escritorio (>= 600 dp) o 2x2 en móvil (< 600 dp)
+                # 4 mosaicos vítreos con íconos glossy: 4 columnas (>= 600 dp) o 2x2 (< 600 dp)
                 GrupoOpciones:
                     ancho_minimo: dp(136)
                     max_columnas: 4 if root.width >= dp(T.ANCHO_MEDIO) else 2
                     spacing: dp(12)
                     MosaicoInicio:
                         icono: "file-music-outline"
+                        imagen: T.ICONO_IMPORTAR_PATH
                         acento_esmeralda: True
                         texto: "Importar"
                         detalle: "Archivo MusicXML"
                         on_release: app.subir_partitura()
                     MosaicoInicio:
                         icono: "music-box-multiple-outline"
+                        imagen: T.ICONO_PARTITURAS_PATH
                         texto: "Mis partituras"
                         detalle: app.texto_biblioteca
                         on_release: app.change_screen("elegir_partitura")
                     MosaicoInicio:
                         icono: "chart-areaspline"
+                        imagen: T.ICONO_PROGRESO_PATH
                         acento_esmeralda: True
                         texto: "Progreso"
                         detalle: app.texto_progreso_inicio
                         on_release: app.change_screen("progreso")
                     MosaicoInicio:
                         icono: "tune-variant"
+                        imagen: T.ICONO_AJUSTES_PATH
                         texto: "Ajustes"
                         detalle: "Micrófono y afinación"
                         on_release: app.change_screen("ajustes")
@@ -995,18 +1059,19 @@ ScreenManager:
                         Tarjeta:
                             Seccion:
                                 text: "Instrumento"
-                            GrupoOpciones:
-                                ancho_minimo: dp(130)
-                                Opcion:
+                            BoxLayout:
+                                orientation: "horizontal"
+                                size_hint_y: None
+                                height: dp(56)
+                                spacing: dp(10)
+                                OpcionInstrumento:
                                     dibujo: "guitarra"
-                                    texto: "Guitarra"
-                                    detalle: "E2 – E6"
+                                    texto: "Guitarra · E2–E6"
                                     activa: app.instrumento == "guitarra"
                                     on_release: app.cambiar_instrumento("guitarra")
-                                Opcion:
+                                OpcionInstrumento:
                                     dibujo: "piano"
-                                    texto: "Piano"
-                                    detalle: "A0 – C8"
+                                    texto: "Piano · A0–C8"
                                     activa: app.instrumento == "piano"
                                     on_release: app.cambiar_instrumento("piano")
                             Secundario:
@@ -1051,19 +1116,26 @@ ScreenManager:
                         Tarjeta:
                             Seccion:
                                 text: "Vista de partitura"
-                            GrupoOpciones:
-                                ancho_minimo: dp(130)
-                                Opcion:
-                                    icono: "music-clef-treble"
+                            SuperficieSecundaria:
+                                orientation: "horizontal"
+                                size_hint_y: None
+                                height: dp(44)
+                                radio: dp(14)
+                                padding: dp(3), dp(3)
+                                spacing: dp(4)
+                                Boton:
                                     texto: "Pentagrama"
-                                    detalle: "partitura completa"
-                                    activa: not app.usar_vista_simple
+                                    variante: "tonal" if not app.usar_vista_simple else "texto"
+                                    radio: dp(11)
+                                    height: dp(38)
+                                    pos_hint: {"center_y": .5}
                                     on_release: app.cambiar_vista_simple(False)
-                                Opcion:
-                                    icono: "chart-timeline-variant"
+                                Boton:
                                     texto: "Simplificada"
-                                    detalle: "cinta de notas"
-                                    activa: app.usar_vista_simple
+                                    variante: "tonal" if app.usar_vista_simple else "texto"
+                                    radio: dp(11)
+                                    height: dp(38)
+                                    pos_hint: {"center_y": .5}
                                     on_release: app.cambiar_vista_simple(True)
         BarraAccion:
             ancho_max: dp(560)
@@ -1078,6 +1150,9 @@ ScreenManager:
 
 <InterpreteScreen>:
     name: "interprete"
+    on_enter: btn_principal_practica.respirar = True
+    on_pre_leave: btn_principal_practica.respirar = False
+    on_leave: btn_principal_practica.respirar = False
     BoxLayout:
         orientation: "vertical"
         # Cabecera vítrea con Atrás, marca Wynik + píldora Práctica, título y controles secundarios
@@ -1276,40 +1351,51 @@ ScreenManager:
                         font_size: sp(T.T_ETIQUETA)
                         padding: dp(8), 0
                 # ------------------------------------------------ progreso y controles
-                BoxLayout:
+                Superficie:
                     id: pie
                     orientation: "vertical"
                     size_hint_y: None
                     height: self.minimum_height
-                    spacing: dp(8)
-                    BoxLayout:
-                        size_hint_y: None
-                        height: dp(18)
-                        spacing: dp(8)
-                        Label:
-                            text: app.texto_progreso
-                            font_name: T.FUENTE_TEXTO
-                            font_size: sp(T.T_ETIQUETA + 1)
-                            color: T.TINTA
-                            halign: "left"
-                            valign: "middle"
-                            text_size: self.size
-                            shorten: True
-                        Label:
-                            text: app.texto_estado
-                            font_name: T.FUENTE_TEXTO
-                            font_size: sp(T.T_ETIQUETA)
-                            color: T.TINTA_SUAVE
-                            halign: "right"
-                            valign: "middle"
-                            text_size: self.size
-                            shorten: True
-                            shorten_from: "left"
+                    radio: dp(18)
+                    padding: dp(14), dp(12)
+                    spacing: dp(10)
                     TiraResultados:
                         estados: app.resultados_notas
                         indice: app.indice_actual
                         size_hint_y: None
-                        height: dp(12)
+                        height: dp(14)
+                    BoxLayout:
+                        size_hint_y: None
+                        height: dp(34)
+                        spacing: dp(8)
+                        Widget:
+                            size_hint: None, None
+                            size: dp(8), dp(8)
+                            pos_hint: {"center_y": .5}
+                            canvas:
+                                Color:
+                                    rgba: T.PRIMARIO_AQUA if app.estado_practica == "escuchando" else T.TINTA_TENUE
+                                Ellipse:
+                                    pos: self.pos
+                                    size: self.size
+                        Label:
+                            text: app.texto_progreso + (" · " + app.texto_estado if app.texto_estado else "")
+                            font_name: T.FUENTE_TEXTO
+                            font_size: sp(T.T_ETIQUETA + 0.5)
+                            color: T.TINTA_SUAVE
+                            halign: "left"
+                            valign: "middle"
+                            text_size: self.size
+                            shorten: True
+                        BotonAjustado:
+                            icono: "headphones"
+                            texto: "Auriculares" if root.width >= dp(360) else ""
+                            variante: "tonal" if app.reproduciendo_audio else "secundario"
+                            radio: dp(16)
+                            relleno_x: dp(12)
+                            height: dp(32)
+                            pos_hint: {"center_y": .5}
+                            on_release: app.toggle_reproduccion_audio()
                     # Referencia sonando (solo mientras suena o está en pausa)
                     Bloque:
                         visible: app.reproduciendo_audio or app.audio_pausado
@@ -1348,39 +1434,75 @@ ScreenManager:
                             font_size: sp(18)
                             pos_hint: {"center_y": .5}
                             on_release: app.detener_audio()
+                    # Fila central: Detener (izquierda) | Empezar / Pausar (centro) | Reiniciar (derecha)
                     BoxLayout:
                         size_hint_y: None
-                        height: dp(58)
-                        padding: dp(4), dp(3)
-                        spacing: dp(10)
+                        height: dp(72)
+                        padding: dp(4), dp(4)
+                        spacing: dp(14)
+                        Widget:
+                        BoxLayout:
+                            orientation: "vertical"
+                            size_hint: None, None
+                            size: dp(58), dp(64)
+                            spacing: dp(2)
+                            pos_hint: {"center_y": .5}
+                            AnchorLayout:
+                                size_hint_y: None
+                                height: dp(44)
+                                BotonIcono:
+                                    icono: "stop"
+                                    variante: "secundario"
+                                    size: dp(44), dp(44)
+                                    disabled: app.estado_practica in ("lista", "terminada")
+                                    on_release: app.detener_escucha()
+                            Label:
+                                text: "Detener"
+                                font_name: T.FUENTE_ROTULO
+                                font_size: sp(11)
+                                color: T.TINTA_SUAVE
+                                halign: "center"
+                                valign: "middle"
+                                size_hint_y: None
+                                height: dp(16)
                         BotonPulso:
                             id: btn_principal_practica
                             texto: app.texto_boton_principal
                             icono: app.icono_boton_principal
                             variante: "hero" if app.estado_practica == "escuchando" else "primario"
                             escuchando: app.estado_practica == "escuchando"
+                            respirar: False
                             nivel_dbfs: app.nivel_practica_dbfs
-                            radio: dp(24)
-                            height: dp(50)
+                            radio: dp(27)
+                            size_hint_x: None
+                            width: min(dp(210), max(dp(156), root.width * 0.44))
+                            height: dp(54)
                             pos_hint: {"center_y": .5}
                             on_release: app.boton_principal()
-                        BotonIcono:
-                            icono: "stop"
-                            variante: "secundario"
+                        BoxLayout:
+                            orientation: "vertical"
+                            size_hint: None, None
+                            size: dp(58), dp(64)
+                            spacing: dp(2)
                             pos_hint: {"center_y": .5}
-                            disabled: app.estado_practica in ("lista", "terminada")
-                            on_release: app.detener_escucha()
-                        BotonIcono:
-                            icono: "restart"
-                            variante: "secundario"
-                            pos_hint: {"center_y": .5}
-                            on_release: app.reiniciar_practica()
-                        BotonIcono:
-                            icono: "headphones"
-                            variante: "secundario"
-                            activo: app.reproduciendo_audio
-                            pos_hint: {"center_y": .5}
-                            on_release: app.toggle_reproduccion_audio()
+                            AnchorLayout:
+                                size_hint_y: None
+                                height: dp(44)
+                                BotonIcono:
+                                    icono: "restart"
+                                    variante: "secundario"
+                                    size: dp(44), dp(44)
+                                    on_release: app.reiniciar_practica()
+                            Label:
+                                text: "Reiniciar"
+                                font_name: T.FUENTE_ROTULO
+                                font_size: sp(11)
+                                color: T.TINTA_SUAVE
+                                halign: "center"
+                                valign: "middle"
+                                size_hint_y: None
+                                height: dp(16)
+                        Widget:
 
 # ==========================================================================================
 #  Partitura simple

@@ -19,6 +19,7 @@ en dp y se traducen las primitivas a instrucciones gráficas.
 
 import math
 
+from kivy.animation import Animation
 from kivy.graphics import (Color, Ellipse, Line, Rectangle, RoundedRectangle, StencilPop, StencilPush,
                            StencilUnUse, StencilUse)
 from kivy.metrics import dp
@@ -43,11 +44,35 @@ class PartituraWidget(Widget):
     indice = NumericProperty(0)
     solfeo = BooleanProperty(False)
     disposicion = ObjectProperty(None, allownone=True)   # nucleo.notacion.Disposicion
+    pulso_halo = NumericProperty(0.0)
+    destello_acierto = NumericProperty(0.0)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.bind(pos=self.redibujar, size=self.redibujar, notas=self.redibujar,
-                  estados=self.redibujar, indice=self.redibujar, disposicion=self.redibujar)
+        self.bind(
+            pos=self.redibujar,
+            size=self.redibujar,
+            notas=self.redibujar,
+            estados=self.redibujar,
+            indice=self.redibujar,
+            disposicion=self.redibujar,
+            pulso_halo=self.redibujar,
+            destello_acierto=self.redibujar,
+        )
+
+    def pulsar_actual(self):
+        """Pulso breve en el halo cian al avanzar de nota o detectar sonido."""
+        Animation.cancel_all(self, "pulso_halo")
+        self.pulso_halo = 1.0
+        Animation(pulso_halo=0.0, d=0.34, t="out_cubic").start(self)
+
+    def destellar_acierto(self):
+        """Destello breve verde esmeralda al acertar una nota (✓)."""
+        Animation.cancel_all(self, "destello_acierto", "pulso_halo")
+        self.destello_acierto = 1.0
+        self.pulso_halo = 1.0
+        Animation(destello_acierto=0.0, d=0.38, t="out_cubic").start(self)
+        Animation(pulso_halo=0.0, d=0.38, t="out_cubic").start(self)
 
     # ------------------------------------------------------------------------------------
     def tramo(self, ancho_espacios, alto_espacios_max=None):
@@ -105,12 +130,17 @@ class PartituraWidget(Widget):
                 return px(x + desplazamiento)
 
             estados_por_tiempo = self._estados_por_tiempo()
-            # Banda suave de la posición actual (detrás de todo)
+            # Banda suave de la posición actual (detrás de todo) + destello breve esmeralda al acertar
+            destello = max(0.0, min(1.0, float(self.destello_acierto)))
+            if destello > 0.01:
+                Color(*tema.con_alfa(tema.ESMERALDA, 0.14 * destello))
+                RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
             for tiempo, (indice, _p, _e) in estados_por_tiempo.items():
                 x = disp.columnas.get(tiempo)
                 if indice == int(self.indice) and x is not None and izq - 0.5 <= x <= der:
                     alto_banda = py(disp.y_central(1) + 3.5) - py(disp.y_central(disp.pentagramas) - 3.5)
-                    Color(*tema.con_alfa(tema.PRIMARIO_AQUA, 0.12))
+                    c_banda = tema.ESMERALDA if destello > 0.2 else tema.PRIMARIO_AQUA
+                    Color(*tema.con_alfa(c_banda, 0.13 + 0.12 * float(self.pulso_halo)))
                     RoundedRectangle(pos=(X(x) - 1.6 * espacio, py(disp.y_central(disp.pentagramas) - 3.5)),
                                      size=(3.2 * espacio, alto_banda), radius=[espacio * 0.8])
                     break
@@ -164,17 +194,21 @@ class PartituraWidget(Widget):
         indice, _, _estado = datos
         return indice == int(self.indice)
 
-    @staticmethod
-    def _dibujar_halo_actual(cx: float, cy: float, espacio: float):
-        """Resplandor cian (`HALO_ACTUAL`) alrededor de la cabeza de la nota activa."""
-        r_ext = espacio * 1.65
-        r_int = espacio * 1.15
-        Color(*tema.con_alfa(tema.PRIMARIO_AQUA, 0.14))
+    def _dibujar_halo_actual(self, cx: float, cy: float, espacio: float):
+        """Resplandor cian pulsante (`HALO_ACTUAL`) alrededor de la cabeza de la nota activa."""
+        pulso = max(0.0, min(1.0, float(self.pulso_halo)))
+        destello = max(0.0, min(1.0, float(self.destello_acierto)))
+        c_halo = tema.ESMERALDA if destello > 0.2 else tema.PRIMARIO_TURQUESA
+        r_ext = espacio * (1.75 + 0.55 * pulso)
+        r_mid = espacio * (1.28 + 0.28 * pulso)
+        Color(*tema.con_alfa(c_halo, 0.14 + 0.14 * pulso))
         Ellipse(pos=(cx - r_ext, cy - r_ext), size=(r_ext * 2, r_ext * 2))
-        Color(*tema.HALO_ACTUAL)
-        Ellipse(pos=(cx - r_int, cy - r_int), size=(r_int * 2, r_int * 2))
-        Color(*tema.con_alfa(tema.PRIMARIO_AQUA, 0.55))
-        Line(circle=(cx, cy, r_ext * 0.88), width=dp(1.1))
+        Color(*tema.con_alfa(c_halo, 0.30 + 0.18 * pulso))
+        Ellipse(pos=(cx - r_mid, cy - r_mid), size=(r_mid * 2, r_mid * 2))
+        Color(*tema.con_alfa(c_halo, 0.65 + 0.25 * pulso))
+        Line(circle=(cx, cy, r_mid * 1.12), width=dp(1.2))
+        Color(*tema.con_alfa(c_halo, 0.32 + 0.25 * pulso))
+        Line(circle=(cx, cy, r_ext * 0.94), width=dp(1.0))
 
     def _color_de(self, e, estados_por_tiempo):
         if e.inicio is None or e.tipo in ("clave", "armadura", "cifra", "barra_compas"):

@@ -282,16 +282,75 @@ class OrbeInstrumento(_Ilustracion):
             )
 
 
+_TEXTURA_PORTADA = None
+
+
+def _textura_portada():
+    global _TEXTURA_PORTADA
+    if _TEXTURA_PORTADA is not None:
+        return _TEXTURA_PORTADA
+    ruta = tema.ILUSTRACION_PORTADA_PATH
+    if not ruta:
+        return None
+    try:
+        from kivy.core.image import Image as CoreImage
+        _TEXTURA_PORTADA = CoreImage(ruta, mipmap=True).texture
+    except Exception:
+        _TEXTURA_PORTADA = None
+    return _TEXTURA_PORTADA
+
+
 class IlustracionPortada(_Ilustracion):
-    """Composición Neo-Frutiger Aero para la tarjeta hero de Inicio:
-    pentagrama curvo, notas musicales flotantes, burbujas translúcidas, guitarra y teclado."""
+    """Portada glossy Neo-Frutiger Aero para la tarjeta hero de Inicio:
+    monta `vistas/assets/ilustracion_portada.png` con flotación continua (`±4 dp`, `in_out_sine`),
+    pulso/brillo reactivo al tocar o pasar el cursor y 4 burbujas translúcidas flotando encima.
+    Se detiene por completo cuando `animar=False` (`on_leave`)."""
     animar = BooleanProperty(False)
     fase = NumericProperty(0.0)
+    reaccion = NumericProperty(0.0)
 
     def __init__(self, **kwargs):
         self._animacion = None
+        self._anim_reaccion = None
+        self._hover_enlazado = False
+        self._sobre = False
         super().__init__(**kwargs)
-        self.bind(fase=self._redibujar)
+        self.bind(fase=self._redibujar, reaccion=self._redibujar)
+
+    def _enlazar_hover(self, activar: bool):
+        try:
+            from kivy.core.window import Window
+        except Exception:
+            return
+        if activar and not self._hover_enlazado:
+            Window.bind(mouse_pos=self._al_mover_cursor)
+            self._hover_enlazado = True
+        elif not activar and self._hover_enlazado:
+            Window.unbind(mouse_pos=self._al_mover_cursor)
+            self._hover_enlazado = False
+            self._sobre = False
+
+    def _al_mover_cursor(self, _window, pos):
+        if not self.animar or self.parent is None:
+            return
+        dentro = self.collide_point(*self.to_widget(*pos))
+        if dentro != self._sobre:
+            self._sobre = dentro
+            if self._anim_reaccion is not None:
+                self._anim_reaccion.cancel(self)
+            objetivo = 0.55 if dentro else 0.0
+            self._anim_reaccion = Animation(reaccion=objetivo, d=0.22, t="out_cubic")
+            self._anim_reaccion.start(self)
+
+    def on_touch_down(self, touch):
+        if self.collide_point(*touch.pos):
+            if self._anim_reaccion is not None:
+                self._anim_reaccion.cancel(self)
+            self.reaccion = 1.0
+            destino = 0.55 if self._sobre else 0.0
+            self._anim_reaccion = Animation(reaccion=destino, d=0.45, t="out_cubic")
+            self._anim_reaccion.start(self)
+        return super().on_touch_down(touch)
 
     def on_animar(self, *args):
         if self._animacion is not None:
@@ -305,147 +364,75 @@ class IlustracionPortada(_Ilustracion):
             )
             self._animacion.repeat = True
             self._animacion.start(self)
+            self._enlazar_hover(True)
+        else:
+            self._enlazar_hover(False)
+            if self._anim_reaccion is not None:
+                self._anim_reaccion.cancel(self)
+                self._anim_reaccion = None
+            self.reaccion = 0.0
 
     def redibujar(self, *args):
         self.canvas.clear()
         w, h = self.width, self.height
-        if w < dp(80) or h < dp(60):
+        if w < dp(60) or h < dp(50):
             return
         x0, y0 = self.x, self.y
-        claro = tema.con_alfa(tema.SOBRE_PRIMARIO, 0.22)
-        medio = tema.con_alfa(tema.SOBRE_PRIMARIO, 0.56)
-        fuerte = tema.con_alfa(tema.SOBRE_PRIMARIO, 0.92)
-        aqua_halo = tema.con_alfa(tema.SOBRE_PRIMARIO, 0.12)
-        osc = (self.fase - 0.5) * 2.0  # -1.0 .. +1.0 (flotación ±3 dp)
+        osc = (self.fase - 0.5) * 2.0   # -1.0 .. +1.0
+        flotar_y = osc * dp(4.0)
+        reac = max(0.0, min(1.0, float(self.reaccion)))
+        tex = _textura_portada()
 
         with self.canvas:
-            # Onda especular curva suave en el fondo del hero
-            Color(1.0, 1.0, 1.0, 0.07)
-            Ellipse(
-                pos=(x0 - w * 0.15, y0 + h * 0.48),
-                size=(w * 1.25, h * 0.95),
-            )
-            # Pentagrama ondulado suave
-            sep = min(h * 0.072, dp(9.5))
-            base = y0 + h * 0.46
-            tramos = 16
-            Color(*claro)
-            for k in range(5):
-                pts = []
-                yk = base + k * sep
-                for t_idx in range(tramos + 1):
-                    u = t_idx / tramos
-                    px = x0 + w * u
-                    py = yk + math.sin(u * math.pi * 1.6 - 0.4) * sep * 0.65
-                    pts.extend((px, py))
-                Line(points=pts, width=dp(0.95))
+            # Halo luminoso reactivo al tocar o pasar el cursor
+            if reac > 0.01:
+                radio_halo = min(w, h) * (0.42 + 0.10 * reac)
+                Color(*tema.con_alfa(tema.PRIMARIO_TURQUESA, 0.22 * reac))
+                Ellipse(
+                    pos=(self.center_x - radio_halo, self.center_y - radio_halo * 0.72 + flotar_y * 0.5),
+                    size=(radio_halo * 2.0, radio_halo * 1.44),
+                )
+                Color(1.0, 1.0, 1.0, 0.14 * reac)
+                Ellipse(
+                    pos=(self.center_x - radio_halo * 0.72, self.center_y - radio_halo * 0.50 + flotar_y * 0.5),
+                    size=(radio_halo * 1.44, radio_halo * 1.0),
+                )
 
-            # Burbujas translúcidas Frutiger Aero con flotación suave
+            if tex is not None and tex.width > 0 and tex.height > 0:
+                # Ajustar manteniendo proporción dentro del área con ligero zoom reactivo
+                escala_base = min(w / float(tex.width), (h - dp(8)) / float(tex.height))
+                escala = escala_base * (1.0 + 0.035 * reac)
+                iw = tex.width * escala
+                ih = tex.height * escala
+                ix = self.center_x - iw / 2.0
+                iy = self.center_y - ih / 2.0 + flotar_y
+                brillo = 1.0 + 0.06 * reac
+                Color(min(1.0, brillo), min(1.0, brillo), min(1.0, brillo), 0.98)
+                Rectangle(pos=(ix, iy), size=(iw, ih), texture=tex)
+            else:
+                # Respaldo vectorial mínimo si faltase el PNG
+                Color(*tema.con_alfa(tema.SOBRE_PRIMARIO, 0.30))
+                sep = min(h * 0.09, dp(10))
+                base = y0 + h * 0.35 + flotar_y * 0.5
+                for k in range(5):
+                    Line(points=[x0 + w * 0.05, base + k * sep, x0 + w * 0.95, base + k * sep], width=dp(1.0))
+
+            # 4 burbujas translúcidas Frutiger Aero flotando suavemente sobre la ilustración
             burbujas = (
-                (0.08, 0.80, dp(7), 0.30, 0.0),
-                (0.35, 0.86, dp(5.5), 0.26, 0.4),
-                (0.49, 0.24, dp(6.5), 0.28, 0.8),
-                (0.88, 0.84, dp(8.5), 0.30, 0.2),
-                (0.94, 0.46, dp(4.5), 0.24, 0.6),
+                (0.12, 0.78, dp(7.5), 0.34, 0.0),
+                (0.42, 0.86, dp(6.0), 0.30, 0.38),
+                (0.78, 0.80, dp(8.5), 0.34, 0.72),
+                (0.90, 0.34, dp(5.5), 0.28, 1.15),
             )
             for bx, by, br, b_alfa, desfase in burbujas:
-                dy = math.sin((osc * 0.5 + desfase) * math.pi) * dp(2.4)
-                _burbuja(x0 + w * bx, y0 + h * by + dy, br, b_alfa)
-
-            # Notas flotantes (±3 dp)
-            r = max(dp(3.8), sep * 0.58)
-            notas_cfg = (
-                (0.11, 0.5, True, False),
-                (0.24, 2.5, True, True),
-                (0.39, 4.2, False, True),
-                (0.76, 3.8, True, True),
-                (0.90, 2.2, False, False),
-            )
-            for i, (fx, paso, es_fuerte, con_corchete) in enumerate(notas_cfg):
-                ang = (osc * 0.5 + i * 0.23) * math.pi
-                desplaz = math.sin(ang) * dp(3.0)
-                nx = x0 + w * fx
-                ny = base + paso * sep * 0.55 + desplaz
-                Color(*aqua_halo)
-                Ellipse(pos=(nx - r * 2.1, ny - r * 2.1), size=(r * 4.2, r * 4.2))
-                _nota(
-                    nx,
-                    ny,
-                    r,
-                    fuerte if es_fuerte else medio,
-                    grosor=dp(1.3),
-                    corchete=con_corchete,
+                dy = math.sin((osc * 0.5 + desfase) * math.pi) * dp(4.0)
+                dx = math.cos((osc * 0.5 + desfase) * math.pi) * dp(1.8)
+                _burbuja(
+                    x0 + w * bx + dx,
+                    y0 + h * by + dy,
+                    br * (1.0 + 0.12 * reac),
+                    min(0.65, b_alfa + 0.16 * reac),
                 )
-
-            # Teclado cristalino abajo a la derecha
-            kx, ky = x0 + w * 0.58, y0 + h * 0.07
-            kw, kh = w * 0.39, h * 0.29
-            n = 9
-            tw = kw / n
-            Color(1.0, 1.0, 1.0, 0.22)
-            RoundedRectangle(
-                pos=(kx - dp(3), ky - dp(3)),
-                size=(kw + dp(6), kh + dp(6)),
-                radius=[dp(7)],
-            )
-            Color(*fuerte)
-            for i in range(n):
-                RoundedRectangle(
-                    pos=(kx + i * tw + dp(0.7), ky),
-                    size=(tw - dp(1.4), kh),
-                    radius=[0, 0, dp(3), dp(3)],
-                )
-            Color(*tema.PRIMARIO_OSCURO)
-            for i in (1, 2, 4, 5, 6, 8):
-                Rectangle(
-                    pos=(kx + i * tw - tw * 0.28, ky + kh * 0.42),
-                    size=(tw * 0.56, kh * 0.58),
-                )
-
-            # Guitarra cristalina inclinada en el centro-derecha
-            s = min(w * 0.44, h * 0.96)
-            gx, gy = x0 + w * 0.26, y0 - s * 0.04 + osc * dp(1.5)
-            PushMatrix()
-            Rotate(angle=-32, origin=(gx + s / 2, gy + s / 2))
-            Color(1.0, 1.0, 1.0, 0.20)
-            Ellipse(pos=(gx + s * 0.23, gy + s * 0.03), size=(s * 0.46, s * 0.40))
-            Color(*fuerte)
-            Ellipse(pos=(gx + s * 0.25, gy + s * 0.05), size=(s * 0.42, s * 0.36))
-            Ellipse(pos=(gx + s * 0.29, gy + s * 0.31), size=(s * 0.34, s * 0.29))
-            RoundedRectangle(
-                pos=(gx + s * 0.44, gy + s * 0.55),
-                size=(s * 0.08, s * 0.40),
-                radius=[s * 0.02],
-            )
-            RoundedRectangle(
-                pos=(gx + s * 0.42, gy + s * 0.89),
-                size=(s * 0.12, s * 0.11),
-                radius=[s * 0.03],
-            )
-            Color(*tema.PRIMARIO)
-            Ellipse(pos=(gx + s * 0.405, gy + s * 0.32), size=(s * 0.11, s * 0.11))
-            Rectangle(pos=(gx + s * 0.39, gy + s * 0.14), size=(s * 0.14, s * 0.03))
-            Color(*tema.con_alfa(tema.PRIMARIO, 0.65))
-            for k in (-1, 0, 1):
-                Line(
-                    points=[
-                        gx + s * (0.48 + 0.016 * k),
-                        gy + s * 0.15,
-                        gx + s * (0.48 + 0.016 * k),
-                        gy + s * 0.95,
-                    ],
-                    width=dp(0.6),
-                )
-            PopMatrix()
-
-            # Gota ámbar característica del isotipo sobre las notas
-            gy_gota = base + 5.2 * sep + osc * dp(2.2)
-            Color(*tema.con_alfa(tema.ACENTO, 0.32))
-            Ellipse(pos=(x0 + w * 0.40 - dp(7), gy_gota - dp(7)), size=(dp(14), dp(14)))
-            Color(*tema.ACENTO)
-            Ellipse(pos=(x0 + w * 0.40 - dp(4), gy_gota - dp(4)), size=(dp(8), dp(8)))
-            Color(1.0, 1.0, 1.0, 0.75)
-            Ellipse(pos=(x0 + w * 0.40 - dp(2.2), gy_gota + dp(0.5)), size=(dp(2.5), dp(2.0)))
 
 
 class MedidorNivelMicrofono(Widget):

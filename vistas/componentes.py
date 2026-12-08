@@ -35,6 +35,10 @@ from kivy.graphics import (
     Rectangle,
     RoundedRectangle,
     Scale,
+    StencilPop,
+    StencilPush,
+    StencilUnUse,
+    StencilUse,
 )
 from kivy.graphics.texture import Texture
 from kivy.metrics import dp, sp
@@ -90,33 +94,55 @@ def textura_degradado(
     orientacion: str = "horizontal",
     pasos: int = 64,
 ):
-    """Devuelve una `Texture` RGBA cacheada de `(64, 1)` (horizontal: izquierda → derecha)
-    o `(1, 64)` (vertical: arriba → abajo). Si aún no hay ventana OpenGL, devuelve `None`."""
+    """Devuelve una `Texture` RGBA cacheada de `(64, 1)` (horizontal: izquierda → derecha),
+    `(1, 64)` (vertical: arriba → abajo) o `(32, 32)` (diagonal: arriba-izquierda → abajo-derecha).
+    Si aún no hay ventana OpenGL, devuelve `None`."""
     if EventLoop.window is None:
         return None
     pasos = max(2, int(pasos))
-    es_vertical = orientacion == "vertical"
     c0 = _bytes_rgba(color_inicio)
     c1 = _bytes_rgba(color_fin)
-    clave = (c0, c1, "v" if es_vertical else "h", pasos)
-    tex = _CACHE_DEGRADADOS.get(clave)
-    if tex is not None:
-        return tex
 
-    buf = bytearray(pasos * 4)
-    for i in range(pasos):
-        t = i / (pasos - 1)
-        # En OpenGL v=0 es el borde inferior y v=1 el superior.
-        if es_vertical:
-            t = 1.0 - t
-        base = i * 4
-        buf[base] = int(round(c0[0] + (c1[0] - c0[0]) * t))
-        buf[base + 1] = int(round(c0[1] + (c1[1] - c0[1]) * t))
-        buf[base + 2] = int(round(c0[2] + (c1[2] - c0[2]) * t))
-        buf[base + 3] = int(round(c0[3] + (c1[3] - c0[3]) * t))
-    datos = bytes(buf)
-    tam = (1, pasos) if es_vertical else (pasos, 1)
-    tex = Texture.create(size=tam, colorfmt="rgba")
+    if orientacion == "diagonal":
+        lado = min(32, pasos)
+        clave = (c0, c1, "d", lado)
+        tex = _CACHE_DEGRADADOS.get(clave)
+        if tex is not None:
+            return tex
+        buf = bytearray(lado * lado * 4)
+        denom = max(1, (lado - 1) * 2)
+        for y in range(lado):
+            ny = (lado - 1) - y
+            for x in range(lado):
+                t = (x + ny) / denom
+                base = (y * lado + x) * 4
+                buf[base] = int(round(c0[0] + (c1[0] - c0[0]) * t))
+                buf[base + 1] = int(round(c0[1] + (c1[1] - c0[1]) * t))
+                buf[base + 2] = int(round(c0[2] + (c1[2] - c0[2]) * t))
+                buf[base + 3] = int(round(c0[3] + (c1[3] - c0[3]) * t))
+        datos = bytes(buf)
+        tex = Texture.create(size=(lado, lado), colorfmt="rgba")
+    else:
+        es_vertical = orientacion == "vertical"
+        clave = (c0, c1, "v" if es_vertical else "h", pasos)
+        tex = _CACHE_DEGRADADOS.get(clave)
+        if tex is not None:
+            return tex
+
+        buf = bytearray(pasos * 4)
+        for i in range(pasos):
+            t = i / (pasos - 1)
+            # En OpenGL v=0 es el borde inferior y v=1 el superior.
+            if es_vertical:
+                t = 1.0 - t
+            base = i * 4
+            buf[base] = int(round(c0[0] + (c1[0] - c0[0]) * t))
+            buf[base + 1] = int(round(c0[1] + (c1[1] - c0[1]) * t))
+            buf[base + 2] = int(round(c0[2] + (c1[2] - c0[2]) * t))
+            buf[base + 3] = int(round(c0[3] + (c1[3] - c0[3]) * t))
+        datos = bytes(buf)
+        tam = (1, pasos) if es_vertical else (pasos, 1)
+        tex = Texture.create(size=tam, colorfmt="rgba")
 
     def _cargar(textura):
         textura.blit_buffer(datos, colorfmt="rgba", bufferfmt="ubyte")
@@ -156,15 +182,15 @@ def _dibujar_superficie_aero(
         return
     r = max(dp(1), min(float(radio), w / 2, h / 2))
     r_linea = max(dp(1), min(float(radio), w / 2 - 0.5, h / 2 - 0.5))
-    ancho_linea = dp(1) if grosor_borde is None else grosor_borde
+    ancho_linea = dp(1.2) if grosor_borde is None else grosor_borde
 
     if nivel == "limpio":
         nivel = "aero_limpio"
 
-    # 1. Sombra ambiental fría (-2 dp en Y) para vidrio, gel y Aero Limpio (si está activa).
+    # 1. Sombra ambiental fría (-2.5 dp en Y) para vidrio, gel y Aero Limpio (si está activa).
     if sombra and nivel != "secundario":
         grupo.add(Color(*tema.SOMBRA))
-        grupo.add(RoundedRectangle(pos=(x, y - dp(2)), size=(w, h), radius=[r]))
+        grupo.add(RoundedRectangle(pos=(x, y - dp(2.5)), size=(w, h), radius=[r]))
 
     # 2. Relleno según nivel de superficie.
     if nivel == "gel":
@@ -188,36 +214,55 @@ def _dibujar_superficie_aero(
             grupo.add(Color(*fondo))
             grupo.add(RoundedRectangle(pos=(x, y), size=(w, h), radius=[r]))
 
-    # 3. Reflejo especular (solo en vidrio esmerilado y gel primario; cero en secundario y Aero Limpio).
+    # 3. Reflejo especular curvo translúcido (solo en gel y vidrio esmerilado; cero en secundario y Aero Limpio).
     if especular:
-        if nivel == "gel" and w > dp(6) and h > dp(8):
-            # Banda especular blanca superior (rgba 1, 1, 1, 0.22) en el 45 % superior.
-            alto_banda = max(dp(2), h * 0.45 - dp(1.5))
-            ancho_banda = w - dp(4)
-            r_sup = max(dp(1.5), min(r - dp(1.5), alto_banda / 2, ancho_banda / 2))
-            r_inf = min(dp(4), alto_banda / 2)
-            grupo.add(Color(1.0, 1.0, 1.0, 0.22))
+        if nivel == "gel" and w > dp(10) and h > dp(10):
+            grupo.add(StencilPush())
+            grupo.add(RoundedRectangle(pos=(x, y), size=(w, h), radius=[r]))
+            grupo.add(StencilUse())
+            # Reflejo curvo vítreo en la mitad superior (estilo Frutiger Aero)
+            grupo.add(Color(1.0, 1.0, 1.0, 0.21))
             grupo.add(
-                RoundedRectangle(
-                    pos=(x + dp(2), y + h * 0.55),
-                    size=(ancho_banda, alto_banda),
-                    radius=[r_sup, r_sup, r_inf, r_inf],
+                Ellipse(
+                    pos=(x - w * 0.22, y + h * 0.44),
+                    size=(w * 1.44, h * 0.98),
                 )
             )
-        elif nivel == "vidrio" and w > dp(28) and h > dp(6):
-            # Filete especular superior blanco (rgba 1, 1, 1, 0.65, 1.2 dp) recortado 14 dp a cada lado.
+            # Destello superior más fino junto al borde de cristal
+            alto_banda = max(dp(2.5), min(h * 0.24, dp(22)))
+            r_sup = max(dp(1.5), min(r - dp(1.5), alto_banda / 2, (w - dp(4)) / 2))
+            grupo.add(Color(1.0, 1.0, 1.0, 0.25))
+            grupo.add(
+                RoundedRectangle(
+                    pos=(x + dp(2), y + h - alto_banda - dp(1.2)),
+                    size=(w - dp(4), alto_banda),
+                    radius=[r_sup, r_sup, dp(3), dp(3)],
+                )
+            )
+            grupo.add(StencilUnUse())
+            grupo.add(RoundedRectangle(pos=(x, y), size=(w, h), radius=[r]))
+            grupo.add(StencilPop())
+        elif nivel == "vidrio" and w > dp(24) and h > dp(8):
             lum = 0.299 * fondo[0] + 0.587 * fondo[1] + 0.114 * fondo[2]
-            alfa_filete = 0.65 if lum >= 0.35 else 0.22
+            alfa_filete = 0.80 if lum >= 0.35 else 0.26
+            grupo.add(Color(1.0, 1.0, 1.0, alfa_filete * 0.18))
+            grupo.add(
+                RoundedRectangle(
+                    pos=(x + dp(3), y + h * 0.56),
+                    size=(w - dp(6), max(dp(2), h * 0.42 - dp(2))),
+                    radius=[max(dp(1), r - dp(2)), max(dp(1), r - dp(2)), dp(4), dp(4)],
+                )
+            )
             grupo.add(Color(1.0, 1.0, 1.0, alfa_filete))
             grupo.add(
                 RoundedRectangle(
-                    pos=(x + dp(14), y + h - dp(1.8)),
-                    size=(w - dp(28), dp(1.2)),
-                    radius=[dp(0.6)],
+                    pos=(x + dp(12), y + h - dp(1.8)),
+                    size=(w - dp(24), dp(1.3)),
+                    radius=[dp(0.65)],
                 )
             )
 
-    # 4. Borde fino (1 dp) sin bisel 3D pesado.
+    # 4. Borde vítreo luminoso (1.2 dp).
     if len(borde) > 3 and borde[3] > 0:
         grupo.add(Color(*borde))
         grupo.add(
@@ -353,8 +398,8 @@ class Pulsable(ButtonBehavior):
         if estado == "down":
             Animation(
                 capa=1.0,
-                escala=0.97,
-                brillo=0.08,
+                escala=0.96,
+                brillo=0.10,
                 d=tema.DURACION_PULSACION_ENTRADA,
                 t="out_quad",
             ).start(self)
@@ -364,7 +409,7 @@ class Pulsable(ButtonBehavior):
                 escala=1.0,
                 brillo=0.0,
                 d=tema.DURACION_PULSACION_SALIDA,
-                t="out_quad",
+                t="out_back",
             ).start(self)
 
 
@@ -568,9 +613,11 @@ class Boton(_Coloreado, Pulsable, Label):
 
 
 class BotonPulso(Boton):
-    """Botón gel principal de práctica con 2 anillos concéntricos suaves cuando
-    `escuchando=True`, reactivos al nivel `dBFS` (`30 Hz`, `lerp 0.20`)."""
+    """Botón gel principal de práctica:
+    - En espera («Empezar»): animación suave de respiración luminosa (si `respirar=True`).
+    - Escuchando («Pausar»): 3 ondas acústicas concéntricas reactivas a `nivel_dbfs` (`30 Hz`, `lerp 0.20`)."""
     escuchando = BooleanProperty(False)
+    respirar = BooleanProperty(True)
     nivel_dbfs = NumericProperty(-60.0)
 
     def __init__(self, **kwargs):
@@ -580,6 +627,7 @@ class BotonPulso(Boton):
         super().__init__(**kwargs)
         self.bind(
             escuchando=self._gestionar_pulso,
+            respirar=self._gestionar_pulso,
             parent=self._gestionar_pulso,
             pos=self._dibujar_pulso,
             size=self._dibujar_pulso,
@@ -595,7 +643,7 @@ class BotonPulso(Boton):
         self._gestionar_pulso()
 
     def _gestionar_pulso(self, *args):
-        activo = bool(self.escuchando) and self.parent is not None
+        activo = (bool(self.escuchando) or bool(self.respirar)) and self.parent is not None
         if activo:
             if self._evento_pulso is None:
                 self._evento_pulso = Clock.schedule_interval(self._tick_pulso, 1.0 / 30.0)
@@ -611,14 +659,19 @@ class BotonPulso(Boton):
                 grupo.clear()
 
     def _tick_pulso(self, dt):
-        if not self.escuchando or self.parent is None:
+        if (not self.escuchando and not self.respirar) or self.parent is None:
             self._gestionar_pulso()
             return False
-        self._fase_pulso = (self._fase_pulso + dt * 2.2) % (math.pi * 2.0)
-        frac_db = max(0.0, min(1.0, (float(self.nivel_dbfs) + 60.0) / 48.0))
-        respiracion = 0.24 + 0.16 * (0.5 + 0.5 * math.sin(self._fase_pulso))
-        objetivo = max(respiracion, min(1.0, 0.28 + 0.72 * frac_db))
-        self._pulso_suave += (objetivo - self._pulso_suave) * 0.20
+        vel = 2.6 if self.escuchando else 1.8
+        self._fase_pulso = (self._fase_pulso + dt * vel) % (math.pi * 2.0)
+        if self.escuchando:
+            frac_db = max(0.0, min(1.0, (float(self.nivel_dbfs) + 60.0) / 48.0))
+            respiracion = 0.28 + 0.16 * (0.5 + 0.5 * math.sin(self._fase_pulso))
+            objetivo = max(respiracion, min(1.0, 0.30 + 0.70 * frac_db))
+            self._pulso_suave += (objetivo - self._pulso_suave) * 0.20
+        else:
+            objetivo = 0.5 + 0.5 * math.sin(self._fase_pulso)
+            self._pulso_suave += (objetivo - self._pulso_suave) * 0.14
         self._dibujar_pulso()
         return True
 
@@ -627,26 +680,64 @@ class BotonPulso(Boton):
         if grupo is None:
             return
         grupo.clear()
-        if not self.escuchando or self.width <= 2 or self.height <= 2:
+        if (not self.escuchando and not self.respirar) or self.width <= 2 or self.height <= 2:
             return
-        amp = max(0.15, min(1.0, self._pulso_suave))
         base_r = max(dp(4), min(float(self.radio), self.height / 2))
-        anillos = (
-            (dp(4.0) + dp(4.5) * amp, 0.28 * (0.65 + 0.35 * amp), dp(1.6)),
-            (dp(9.0) + dp(8.5) * amp, 0.14 * (0.65 + 0.35 * amp), dp(1.2)),
-        )
-        for margen, alfa, grosor in anillos:
-            grupo.add(Color(*tema.con_alfa(tema.PRIMARIO_AQUA, alfa)))
+        if self.escuchando:
+            amp = max(0.18, min(1.0, self._pulso_suave))
+            # Halo vítreo reactivo inmediato + 3 ondas acústicas concéntricas
+            m_halo = dp(3.0) + dp(3.0) * amp
+            grupo.add(Color(*tema.con_alfa(tema.PRIMARIO_TURQUESA, 0.18 * (0.6 + 0.4 * amp))))
+            grupo.add(
+                RoundedRectangle(
+                    pos=(self.x - m_halo, self.y - m_halo),
+                    size=(self.width + 2 * m_halo, self.height + 2 * m_halo),
+                    radius=[base_r + m_halo * 0.6],
+                )
+            )
+            anillos = (
+                (dp(5.0) + dp(4.5) * amp, 0.36 * (0.65 + 0.35 * amp), dp(1.8)),
+                (dp(11.0) + dp(8.5) * amp, 0.22 * (0.65 + 0.35 * amp), dp(1.4)),
+                (dp(18.0) + dp(12.5) * amp, 0.11 * (0.65 + 0.35 * amp), dp(1.1)),
+            )
+            for margen, alfa, grosor in anillos:
+                grupo.add(Color(*tema.con_alfa(tema.PRIMARIO_AQUA, alfa)))
+                grupo.add(
+                    Line(
+                        rounded_rectangle=(
+                            self.x - margen,
+                            self.y - margen,
+                            self.width + 2 * margen,
+                            self.height + 2 * margen,
+                            base_r + margen * 0.65,
+                        ),
+                        width=grosor,
+                    )
+                )
+        else:
+            # Respiración luminosa suave en «Empezar»
+            resp = max(0.0, min(1.0, self._pulso_suave))
+            m1 = dp(2.5) + dp(4.0) * resp
+            grupo.add(Color(*tema.con_alfa(tema.PRIMARIO_AQUA, 0.10 + 0.14 * resp)))
+            grupo.add(
+                RoundedRectangle(
+                    pos=(self.x - m1, self.y - m1),
+                    size=(self.width + 2 * m1, self.height + 2 * m1),
+                    radius=[base_r + m1 * 0.55],
+                )
+            )
+            m2 = dp(4.5) + dp(5.5) * resp
+            grupo.add(Color(*tema.con_alfa(tema.ESMERALDA, 0.14 + 0.16 * resp)))
             grupo.add(
                 Line(
                     rounded_rectangle=(
-                        self.x - margen,
-                        self.y - margen,
-                        self.width + 2 * margen,
-                        self.height + 2 * margen,
-                        base_r + margen * 0.65,
+                        self.x - m2,
+                        self.y - m2,
+                        self.width + 2 * m2,
+                        self.height + 2 * m2,
+                        base_r + m2 * 0.6,
                     ),
-                    width=grosor,
+                    width=dp(1.2),
                 )
             )
 
@@ -841,7 +932,7 @@ class Superficie(Ocultable, BoxLayout):
     degradado = BooleanProperty(False)
     color_inicio = ListProperty(list(tema.PRIMARIO))
     color_fin = ListProperty(list(tema.PRIMARIO_AQUA))
-    orientacion_degradado = OptionProperty("horizontal", options=("horizontal", "vertical"))
+    orientacion_degradado = OptionProperty("horizontal", options=("horizontal", "vertical", "diagonal"))
 
     def on_kv_post(self, *args):
         if not getattr(self, "_superficie_lista", False):
