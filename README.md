@@ -17,6 +17,23 @@ El objetivo de Wynik es cerrar la brecha entre el estudio teórico y la aplicaci
     *   Teclado de Piano.
 *   **Núcleo Musical Independiente:** La lógica central del proyecto (`nucleo`) está desacoplada de la interfaz gráfica y del hardware de audio, garantizando modularidad y mantenibilidad.
 
+## 🎸 Alcance de Instrumentos
+
+El motor de análisis de audio (basado en YIN para notas individuales y saliencia armónica para polifonía en el rango MIDI 21–108, **A0–C8**) detecta frecuencia fundamental y armónicos sin depender de un timbre único.
+
+*   **Perfiles definidos en `nucleo.instrumentos`:**
+    *   **Guitarra (`disponible`):** rango E2–E6 (MIDI 40–88), con transposición habitual de escritura (`-12` semitonos), afinaciones alternativas y guía visual de diapasón.
+    *   **Piano (`disponible`):** rango A0–C8 (MIDI 21–108), con refinamiento de fundamental para compensar inarmonicidad de cuerdas y guía visual de teclado.
+    *   **Flauta (`experimental`):** rango C4–C7 (MIDI 60–96), con parámetros genéricos de detección.
+*   **Otros instrumentos compatibles (detección tonal general):** siempre que el instrumento produzca notas con altura definida dentro del rango del perfil activo (por ejemplo, usando el rango amplio de Piano A0–C8), la aplicación puede procesar otros instrumentos como:
+    *   **Teclados y láminas tonales:** xilófono, marimba, vibráfono, metalófono, glockenspiel, kalimba, acordeón, melódica, órgano y sintetizador.
+    *   **Cuerdas pulsadas y frotadas:** ukelele, charango, mandolina, arpa, bajo (hasta A0), violín, viola, violonchelo y contrabajo.
+    *   **Vientos (madera y metal) y voz:** flauta traversa, quena, armónica, clarinete, oboe, saxofón, trompeta, trombón y canto.
+*   **Limitaciones actuales:**
+    *   **Percusión sin altura definida:** instrumentos como batería, caja, platillos o cajón no son compatibles al no tener frecuencia fundamental estable.
+    *   **Instrumentos transpositores:** el detector analiza la altura real que suena; si la partitura MusicXML está escrita transpuesta (p. ej. saxofón o clarinete) sin etiqueta `<transpose>`, habrá diferencia de tono respecto a lo escrito.
+    *   **Guías visuales y calibración:** solo Guitarra y Piano cuentan con guía visual de digitación y parámetros calibrados específicamente; otros instrumentos pueden requerir ajustar umbrales de ataque o YIN si tienen ataques muy suaves o vibrato amplio.
+
 ## ⚙️ Arquitectura Técnica (Para Desarrolladores)
 
 Wynik está construido con una arquitectura limpia que separa completamente las preocupaciones:

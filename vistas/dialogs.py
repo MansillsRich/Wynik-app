@@ -31,7 +31,8 @@ def cerrar_dialogo() -> bool:
 
 def mostrar_dialogo(titulo: str, mensaje: str = "", icono: str = "", color_icono=None,
                     botones: Sequence[Tuple[str, str, Optional[Callable[[], None]]]] = (("Entendido", "primario", None),),
-                    contenido=None, ancho_max_dp: float = 460, al_cerrar: Optional[Callable[[], None]] = None):
+                    contenido=None, ancho_max_dp: float = 460, al_cerrar: Optional[Callable[[], None]] = None,
+                    fondo=None):
     """Abre un diálogo modal. `botones`: (texto, variante de `Boton`, acción o None); cada
     botón ejecuta su acción y cierra el diálogo. Devuelve la ModalView."""
     from kivy.core.window import Window
@@ -44,7 +45,8 @@ def mostrar_dialogo(titulo: str, mensaje: str = "", icono: str = "", color_icono
     vista = ModalView(size_hint=(None, None), auto_dismiss=True, background="",
                       background_color=(0, 0, 0, 0), overlay_color=tema.VELO)
     tarjeta = Superficie(orientation="vertical", padding=[dp(22), dp(20), dp(22), dp(16)],
-                         spacing=dp(14), size_hint=(None, None), sombra=True, radio=dp(22))
+                         spacing=dp(14), size_hint=(None, None), sombra=True, radio=dp(22),
+                         fondo=list(fondo) if fondo is not None else list(tema.SUPERFICIE))
 
     cabecera = BoxLayout(spacing=dp(12), size_hint_y=None)
     if icono:
@@ -363,6 +365,7 @@ def _mostrar_aviso_con_casilla(
         contenido=fila,
         ancho_max_dp=ancho_max_dp,
         al_cerrar=cerrar,
+        fondo=tema.SOBRE_PRIMARIO,
     )
 
 

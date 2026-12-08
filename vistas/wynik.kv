@@ -1412,11 +1412,262 @@ ScreenManager:
 #  Práctica
 # ==========================================================================================
 
+<PanelControlPractica@Superficie>:
+    respirar_boton: False
+    orientation: "vertical"
+    size_hint_y: None
+    height: self.minimum_height
+    radio: dp(18)
+    padding: dp(14), dp(12)
+    spacing: dp(10)
+    TiraResultados:
+        estados: app.resultados_notas
+        indice: app.indice_actual
+        size_hint_y: None
+        height: dp(14)
+    # Fila 1 (ancho completo): Nota X de Y + estado de la sesión sin recorte
+    BoxLayout:
+        size_hint_y: None
+        height: dp(20)
+        spacing: dp(8)
+        Widget:
+            size_hint: None, None
+            size: dp(9), dp(9)
+            pos_hint: {"center_y": .5}
+            canvas:
+                Color:
+                    rgba: T.con_alfa(T.ACENTO, 0.35 + 0.65 * app.pulso_metronomo_visual) if app.metronomo_activo else (0, 0, 0, 0)
+                Ellipse:
+                    pos: self.x - dp(3) * app.pulso_metronomo_visual, self.y - dp(3) * app.pulso_metronomo_visual
+                    size: self.width + dp(6) * app.pulso_metronomo_visual, self.height + dp(6) * app.pulso_metronomo_visual
+                Color:
+                    rgba: (T.ACENTO if app.pulso_metronomo_visual > 0.1 else T.PRIMARIO_AQUA) if app.estado_practica == "escuchando" else T.TINTA_TENUE
+                Ellipse:
+                    pos: self.pos
+                    size: self.size
+        Label:
+            text: app.texto_progreso
+            font_name: T.FUENTE_TITULO
+            bold: True
+            font_size: sp(T.T_ETIQUETA + 0.5)
+            color: T.TINTA
+            size_hint_x: None
+            width: self.texture_size[0]
+            valign: "middle"
+        Label:
+            text: app.texto_estado
+            font_name: T.FUENTE_TEXTO
+            font_size: sp(T.T_ETIQUETA)
+            color: T.TINTA_SUAVE
+            halign: "right"
+            valign: "middle"
+            text_size: self.size
+            shorten: True
+    # Fila 2: Botones Metrónomo y Pista al practicar
+    BoxLayout:
+        size_hint_y: None
+        height: dp(34)
+        spacing: dp(8)
+        Boton:
+            icono: "metronome"
+            texto: "Metrónomo: Sí" if app.metronomo_activo else "Metrónomo"
+            variante: "acento" if app.metronomo_activo else "secundario"
+            radio: dp(14)
+            height: dp(32)
+            pos_hint: {"center_y": .5}
+            on_release: app.toggle_metronomo()
+        Boton:
+            icono: "headphones"
+            texto: f"Pista {int(round(app.volumen_pista * 100))} %" if app.pista_en_practica else "Pista"
+            variante: "primario" if app.pista_en_practica else "secundario"
+            radio: dp(14)
+            height: dp(32)
+            pos_hint: {"center_y": .5}
+            on_release: app.toggle_pista_en_practica()
+    # Control compacto de volumen + advertencia inteligente en ámbar
+    Bloque:
+        visible: app.pista_en_practica or app.metronomo_activo
+        orientation: "vertical"
+        size_hint_y: None
+        height: self.minimum_height
+        spacing: dp(4)
+        BoxLayout:
+            size_hint_y: None
+            height: dp(28) if app.pista_en_practica else 0
+            opacity: 1 if app.pista_en_practica else 0
+            disabled: not app.pista_en_practica
+            spacing: dp(8)
+            Icono:
+                icono: "volume-high" if app.volumen_pista > 0.01 else "volume-mute"
+                color: T.ACENTO if app.volumen_pista > 0.40 else T.PRIMARIO_AQUA
+                font_size: sp(17)
+                size_hint: None, None
+                size: dp(20), dp(20)
+                pos_hint: {"center_y": .5}
+            Slider:
+                min: 0.0
+                max: 1.0
+                step: 0.05
+                value: app.volumen_pista
+                cursor_size: dp(16), dp(16)
+                value_track: True
+                value_track_color: T.ACENTO if app.volumen_pista > 0.40 else T.PRIMARIO_AQUA
+                on_value: app.cambiar_volumen_pista(self.value)
+            Label:
+                text: f"{int(round(app.volumen_pista * 100))} %"
+                font_name: T.FUENTE_TITULO
+                bold: True
+                font_size: sp(12)
+                color: T.DESAFINADO if app.volumen_pista > 0.40 else T.TINTA
+                size_hint_x: None
+                width: dp(38)
+                halign: "right"
+                valign: "middle"
+                text_size: self.size
+        BoxLayout:
+            size_hint_y: None
+            height: aviso_vol_prac.height + dp(8)
+            padding: dp(8), dp(4)
+            spacing: dp(6)
+            canvas.before:
+                Color:
+                    rgba: T.ACENTO_SUAVE if (app.pista_en_practica and app.volumen_pista > 0.40) else T.con_alfa(T.ACENTO_SUAVE, 0.55)
+                RoundedRectangle:
+                    pos: self.pos
+                    size: self.size
+                    radius: [dp(9)]
+                Color:
+                    rgba: T.ACENTO if (app.pista_en_practica and app.volumen_pista > 0.40) else T.con_alfa(T.ACENTO, 0.32)
+                Line:
+                    rounded_rectangle: (self.x, self.y, self.width, self.height, dp(9))
+                    width: dp(1.1 if (app.pista_en_practica and app.volumen_pista > 0.40) else 0.75)
+            Icono:
+                icono: "alert-outline"
+                color: T.DESAFINADO
+                font_size: sp(15)
+                size_hint: None, None
+                size: dp(18), dp(18)
+                pos_hint: {"center_y": .5}
+            Etiqueta:
+                id: aviso_vol_prac
+                text: "Si la guía suena muy alta, el micrófono puede fallar al detectar tus notas (baja el volumen o usa audífonos)."
+                font_size: sp(11)
+                bold: app.pista_en_practica and app.volumen_pista > 0.40
+                color: T.TINTA if (app.pista_en_practica and app.volumen_pista > 0.40) else T.TINTA_SUAVE
+                lineas: 2
+    # Referencia sonando (solo mientras suena o está en pausa)
+    Bloque:
+        visible: app.reproduciendo_audio or app.audio_pausado
+        size_hint_y: None
+        height: dp(40)
+        spacing: dp(10)
+        padding: dp(12), 0, dp(2), 0
+        canvas.before:
+            Color:
+                rgba: T.PRIMARIO_SUAVE
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(12)]
+        Icono:
+            icono: "headphones"
+            color: T.PRIMARIO
+            size_hint: None, None
+            size: dp(22), dp(22)
+            font_size: sp(18)
+            pos_hint: {"center_y": .5}
+        BarraProgreso:
+            valor: app.posicion_audio_actual / app.duracion_audio_total if app.duracion_audio_total > 0 else 0
+            buscable: app.audio_busqueda
+            al_buscar: lambda f: app.cambiar_posicion_audio(f * app.duracion_audio_total)
+        Label:
+            text: app.tiempo_actual_str + " / " + app.duracion_total_str
+            font_name: T.FUENTE_TEXTO
+            font_size: sp(12)
+            color: T.PRIMARIO_OSCURO
+            size_hint_x: None
+            width: self.texture_size[0]
+        BotonIcono:
+            icono: "stop"
+            size: dp(36), dp(36)
+            font_size: sp(18)
+            pos_hint: {"center_y": .5}
+            on_release: app.detener_audio()
+    # Fila central: Detener (izquierda) | Empezar / Pausar (centro) | Reiniciar (derecha)
+    BoxLayout:
+        size_hint_y: None
+        height: dp(72)
+        padding: dp(4), dp(4)
+        spacing: dp(14)
+        Widget:
+        BoxLayout:
+            orientation: "vertical"
+            size_hint: None, None
+            size: dp(58), dp(64)
+            spacing: dp(2)
+            pos_hint: {"center_y": .5}
+            AnchorLayout:
+                size_hint_y: None
+                height: dp(44)
+                BotonIcono:
+                    icono: "stop"
+                    variante: "secundario"
+                    size: dp(44), dp(44)
+                    disabled: app.estado_practica in ("lista", "terminada")
+                    on_release: app.detener_escucha()
+            Label:
+                text: "Detener"
+                font_name: T.FUENTE_ROTULO
+                font_size: sp(11)
+                color: T.TINTA_SUAVE
+                halign: "center"
+                valign: "middle"
+                size_hint_y: None
+                height: dp(16)
+        BotonPulso:
+            id: btn_principal_practica
+            texto: app.texto_boton_principal
+            icono: app.icono_boton_principal
+            variante: "hero" if app.estado_practica == "escuchando" else "primario"
+            escuchando: app.estado_practica == "escuchando"
+            respirar: root.respirar_boton
+            nivel_dbfs: app.nivel_practica_dbfs
+            radio: dp(27)
+            size_hint_x: None
+            width: min(dp(210), max(dp(156), root.width * 0.44))
+            height: dp(54)
+            pos_hint: {"center_y": .5}
+            on_release: app.boton_principal()
+        BoxLayout:
+            orientation: "vertical"
+            size_hint: None, None
+            size: dp(58), dp(64)
+            spacing: dp(2)
+            pos_hint: {"center_y": .5}
+            AnchorLayout:
+                size_hint_y: None
+                height: dp(44)
+                BotonIcono:
+                    icono: "restart"
+                    variante: "secundario"
+                    size: dp(44), dp(44)
+                    on_release: app.reiniciar_practica()
+            Label:
+                text: "Reiniciar"
+                font_name: T.FUENTE_ROTULO
+                font_size: sp(11)
+                color: T.TINTA_SUAVE
+                halign: "center"
+                valign: "middle"
+                size_hint_y: None
+                height: dp(16)
+        Widget:
+
 <InterpreteScreen>:
     name: "interprete"
-    on_enter: btn_principal_practica.respirar = True
-    on_pre_leave: btn_principal_practica.respirar = False
-    on_leave: btn_principal_practica.respirar = False
+    on_enter: pie.respirar_boton = True
+    on_pre_leave: pie.respirar_boton = False
+    on_leave: pie.respirar_boton = False
     BoxLayout:
         orientation: "vertical"
         # Cabecera vítrea con Atrás, marca Wynik + píldora Práctica, título y controles secundarios
@@ -1615,256 +1866,8 @@ ScreenManager:
                         font_size: sp(T.T_ETIQUETA)
                         padding: dp(8), 0
                 # ------------------------------------------------ progreso y controles
-                Superficie:
+                PanelControlPractica:
                     id: pie
-                    orientation: "vertical"
-                    size_hint_y: None
-                    height: self.minimum_height
-                    radio: dp(18)
-                    padding: dp(14), dp(12)
-                    spacing: dp(10)
-                    TiraResultados:
-                        estados: app.resultados_notas
-                        indice: app.indice_actual
-                        size_hint_y: None
-                        height: dp(14)
-                    # Fila 1 (ancho completo): Nota X de Y + estado de la sesión sin recorte
-                    BoxLayout:
-                        size_hint_y: None
-                        height: dp(20)
-                        spacing: dp(8)
-                        Widget:
-                            size_hint: None, None
-                            size: dp(9), dp(9)
-                            pos_hint: {"center_y": .5}
-                            canvas:
-                                Color:
-                                    rgba: T.con_alfa(T.ACENTO, 0.35 + 0.65 * app.pulso_metronomo_visual) if app.metronomo_activo else (0, 0, 0, 0)
-                                Ellipse:
-                                    pos: self.x - dp(3) * app.pulso_metronomo_visual, self.y - dp(3) * app.pulso_metronomo_visual
-                                    size: self.width + dp(6) * app.pulso_metronomo_visual, self.height + dp(6) * app.pulso_metronomo_visual
-                                Color:
-                                    rgba: (T.ACENTO if app.pulso_metronomo_visual > 0.1 else T.PRIMARIO_AQUA) if app.estado_practica == "escuchando" else T.TINTA_TENUE
-                                Ellipse:
-                                    pos: self.pos
-                                    size: self.size
-                        Label:
-                            text: app.texto_progreso
-                            font_name: T.FUENTE_TITULO
-                            bold: True
-                            font_size: sp(T.T_ETIQUETA + 0.5)
-                            color: T.TINTA
-                            size_hint_x: None
-                            width: self.texture_size[0]
-                            valign: "middle"
-                        Label:
-                            text: app.texto_estado
-                            font_name: T.FUENTE_TEXTO
-                            font_size: sp(T.T_ETIQUETA)
-                            color: T.TINTA_SUAVE
-                            halign: "right"
-                            valign: "middle"
-                            text_size: self.size
-                            shorten: True
-                    # Fila 2: Botones Metrónomo y Pista al practicar
-                    BoxLayout:
-                        size_hint_y: None
-                        height: dp(34)
-                        spacing: dp(8)
-                        Boton:
-                            icono: "metronome"
-                            texto: "Metrónomo: Sí" if app.metronomo_activo else "Metrónomo"
-                            variante: "acento" if app.metronomo_activo else "secundario"
-                            radio: dp(14)
-                            height: dp(32)
-                            pos_hint: {"center_y": .5}
-                            on_release: app.toggle_metronomo()
-                        Boton:
-                            icono: "headphones"
-                            texto: f"Pista {int(round(app.volumen_pista * 100))} %" if app.pista_en_practica else "Pista"
-                            variante: "primario" if app.pista_en_practica else "secundario"
-                            radio: dp(14)
-                            height: dp(32)
-                            pos_hint: {"center_y": .5}
-                            on_release: app.toggle_pista_en_practica()
-                    # Control compacto de volumen + advertencia inteligente en ámbar
-                    Bloque:
-                        visible: app.pista_en_practica or app.metronomo_activo
-                        orientation: "vertical"
-                        size_hint_y: None
-                        height: self.minimum_height
-                        spacing: dp(4)
-                        BoxLayout:
-                            size_hint_y: None
-                            height: dp(28) if app.pista_en_practica else 0
-                            opacity: 1 if app.pista_en_practica else 0
-                            disabled: not app.pista_en_practica
-                            spacing: dp(8)
-                            Icono:
-                                icono: "volume-high" if app.volumen_pista > 0.01 else "volume-mute"
-                                color: T.ACENTO if app.volumen_pista > 0.40 else T.PRIMARIO_AQUA
-                                font_size: sp(17)
-                                size_hint: None, None
-                                size: dp(20), dp(20)
-                                pos_hint: {"center_y": .5}
-                            Slider:
-                                min: 0.0
-                                max: 1.0
-                                step: 0.05
-                                value: app.volumen_pista
-                                cursor_size: dp(16), dp(16)
-                                value_track: True
-                                value_track_color: T.ACENTO if app.volumen_pista > 0.40 else T.PRIMARIO_AQUA
-                                on_value: app.cambiar_volumen_pista(self.value)
-                            Label:
-                                text: f"{int(round(app.volumen_pista * 100))} %"
-                                font_name: T.FUENTE_TITULO
-                                bold: True
-                                font_size: sp(12)
-                                color: T.DESAFINADO if app.volumen_pista > 0.40 else T.TINTA
-                                size_hint_x: None
-                                width: dp(38)
-                                halign: "right"
-                                valign: "middle"
-                                text_size: self.size
-                        BoxLayout:
-                            size_hint_y: None
-                            height: aviso_vol_prac.height + dp(8)
-                            padding: dp(8), dp(4)
-                            spacing: dp(6)
-                            canvas.before:
-                                Color:
-                                    rgba: T.ACENTO_SUAVE if (app.pista_en_practica and app.volumen_pista > 0.40) else T.con_alfa(T.ACENTO_SUAVE, 0.55)
-                                RoundedRectangle:
-                                    pos: self.pos
-                                    size: self.size
-                                    radius: [dp(9)]
-                                Color:
-                                    rgba: T.ACENTO if (app.pista_en_practica and app.volumen_pista > 0.40) else T.con_alfa(T.ACENTO, 0.32)
-                                Line:
-                                    rounded_rectangle: (self.x, self.y, self.width, self.height, dp(9))
-                                    width: dp(1.1 if (app.pista_en_practica and app.volumen_pista > 0.40) else 0.75)
-                            Icono:
-                                icono: "alert-outline"
-                                color: T.DESAFINADO
-                                font_size: sp(15)
-                                size_hint: None, None
-                                size: dp(18), dp(18)
-                                pos_hint: {"center_y": .5}
-                            Etiqueta:
-                                id: aviso_vol_prac
-                                text: "Si la guía suena muy alta, el micrófono puede fallar al detectar tus notas (baja el volumen o usa audífonos)."
-                                font_size: sp(11)
-                                bold: app.pista_en_practica and app.volumen_pista > 0.40
-                                color: T.TINTA if (app.pista_en_practica and app.volumen_pista > 0.40) else T.TINTA_SUAVE
-                                lineas: 2
-                    # Referencia sonando (solo mientras suena o está en pausa)
-                    Bloque:
-                        visible: app.reproduciendo_audio or app.audio_pausado
-                        size_hint_y: None
-                        height: dp(40)
-                        spacing: dp(10)
-                        padding: dp(12), 0, dp(2), 0
-                        canvas.before:
-                            Color:
-                                rgba: T.PRIMARIO_SUAVE
-                            RoundedRectangle:
-                                pos: self.pos
-                                size: self.size
-                                radius: [dp(12)]
-                        Icono:
-                            icono: "headphones"
-                            color: T.PRIMARIO
-                            size_hint: None, None
-                            size: dp(22), dp(22)
-                            font_size: sp(18)
-                            pos_hint: {"center_y": .5}
-                        BarraProgreso:
-                            valor: app.posicion_audio_actual / app.duracion_audio_total if app.duracion_audio_total > 0 else 0
-                            buscable: app.audio_busqueda
-                            al_buscar: lambda f: app.cambiar_posicion_audio(f * app.duracion_audio_total)
-                        Label:
-                            text: app.tiempo_actual_str + " / " + app.duracion_total_str
-                            font_name: T.FUENTE_TEXTO
-                            font_size: sp(12)
-                            color: T.PRIMARIO_OSCURO
-                            size_hint_x: None
-                            width: self.texture_size[0]
-                        BotonIcono:
-                            icono: "stop"
-                            size: dp(36), dp(36)
-                            font_size: sp(18)
-                            pos_hint: {"center_y": .5}
-                            on_release: app.detener_audio()
-                    # Fila central: Detener (izquierda) | Empezar / Pausar (centro) | Reiniciar (derecha)
-                    BoxLayout:
-                        size_hint_y: None
-                        height: dp(72)
-                        padding: dp(4), dp(4)
-                        spacing: dp(14)
-                        Widget:
-                        BoxLayout:
-                            orientation: "vertical"
-                            size_hint: None, None
-                            size: dp(58), dp(64)
-                            spacing: dp(2)
-                            pos_hint: {"center_y": .5}
-                            AnchorLayout:
-                                size_hint_y: None
-                                height: dp(44)
-                                BotonIcono:
-                                    icono: "stop"
-                                    variante: "secundario"
-                                    size: dp(44), dp(44)
-                                    disabled: app.estado_practica in ("lista", "terminada")
-                                    on_release: app.detener_escucha()
-                            Label:
-                                text: "Detener"
-                                font_name: T.FUENTE_ROTULO
-                                font_size: sp(11)
-                                color: T.TINTA_SUAVE
-                                halign: "center"
-                                valign: "middle"
-                                size_hint_y: None
-                                height: dp(16)
-                        BotonPulso:
-                            id: btn_principal_practica
-                            texto: app.texto_boton_principal
-                            icono: app.icono_boton_principal
-                            variante: "hero" if app.estado_practica == "escuchando" else "primario"
-                            escuchando: app.estado_practica == "escuchando"
-                            respirar: False
-                            nivel_dbfs: app.nivel_practica_dbfs
-                            radio: dp(27)
-                            size_hint_x: None
-                            width: min(dp(210), max(dp(156), root.width * 0.44))
-                            height: dp(54)
-                            pos_hint: {"center_y": .5}
-                            on_release: app.boton_principal()
-                        BoxLayout:
-                            orientation: "vertical"
-                            size_hint: None, None
-                            size: dp(58), dp(64)
-                            spacing: dp(2)
-                            pos_hint: {"center_y": .5}
-                            AnchorLayout:
-                                size_hint_y: None
-                                height: dp(44)
-                                BotonIcono:
-                                    icono: "restart"
-                                    variante: "secundario"
-                                    size: dp(44), dp(44)
-                                    on_release: app.reiniciar_practica()
-                            Label:
-                                text: "Reiniciar"
-                                font_name: T.FUENTE_ROTULO
-                                font_size: sp(11)
-                                color: T.TINTA_SUAVE
-                                halign: "center"
-                                valign: "middle"
-                                size_hint_y: None
-                                height: dp(16)
-                        Widget:
 
 # ==========================================================================================
 #  Partitura simple
@@ -1872,6 +1875,9 @@ ScreenManager:
 
 <PartituraSimpleScreen>:
     name: "partitura_simple"
+    on_enter: pie_simple.respirar_boton = True
+    on_pre_leave: pie_simple.respirar_boton = False
+    on_leave: pie_simple.respirar_boton = False
     BoxLayout:
         orientation: "vertical"
         BarraSuperior:
@@ -1974,91 +1980,10 @@ ScreenManager:
                                 text: app.texto_esperada_detalle
                                 lineas: 2
                                 visible: bool(app.texto_esperada_detalle)
-                        # Guía del instrumento
-                        Tarjeta:
-                            Seccion:
-                                text: "Guía"
-                            GuiaInstrumentoWidget:
-                                id: guia_widget
-                                modelo: app.modelo_guia
-                                solfeo: app.notacion_solfeo
-                            Secundario:
-                                text: app.texto_guia
-                                halign: "center"
-                                lineas: 2
-                                font_size: sp(T.T_ETIQUETA)
-                                padding: dp(8), 0
                     Columna:
                         # Progreso y controles
-                        Tarjeta:
-                            Seccion:
-                                text: "Progreso"
-                            TiraResultados:
-                                estados: app.resultados_notas
-                                indice: app.indice_actual
-                                size_hint_y: None
-                                height: dp(12)
-                            Etiqueta:
-                                text: app.texto_progreso
-                                font_name: T.FUENTE_TEXTO
-                                font_size: sp(T.T_ETIQUETA + 1)
-                                color: T.TINTA
-                                halign: "left"
-                                valign: "middle"
-                                text_size: self.size
-                                shorten: True
-                        # Referencia sonando (solo mientras suena o está en pausa)
-                        Tarjeta:
-                            visible: app.reproduciendo_audio or app.audio_pausado
-                            Seccion:
-                                text: "Audio de referencia"
-                            BoxLayout:
-                                size_hint_y: None
-                                height: dp(52)
-                                spacing: dp(12)
-                                BotonIcono:
-                                    icono: ("pause" if app.audio_pausa else "stop") if app.reproduciendo_audio else "play"
-                                    variante: "primario"
-                                    size: dp(52), dp(52)
-                                    font_size: sp(26)
-                                    on_release: app.toggle_reproduccion_audio()
-                                BarraProgreso:
-                                    valor: app.posicion_audio_actual / app.duracion_audio_total if app.duracion_audio_total > 0 else 0
-                                    buscable: app.audio_busqueda
-                                    al_buscar: lambda f: app.cambiar_posicion_audio(f * app.duracion_audio_total)
-                                Label:
-                                    text: app.tiempo_actual_str + " / " + app.duracion_total_str
-                                    font_name: T.FUENTE_TEXTO
-                                    font_size: sp(12)
-                                    color: T.TINTA_SUAVE
-                                    size_hint_x: None
-                                    width: self.texture_size[0]
-                            Secundario:
-                                text: app.texto_audio_info
-                                lineas: 1
-                                font_size: sp(T.T_SECUNDARIO)
-        BarraAccion:
-            ancho_max: dp(560)
-            Boton:
-                texto: app.texto_boton_principal
-                icono: app.icono_boton_principal
-                height: dp(52)
-                pos_hint: {"center_y": .5}
-                on_release: app.boton_principal()
-            BotonIcono:
-                icono: "stop"
-                variante: "contorno"
-                disabled: app.estado_practica in ("lista", "terminada")
-                on_release: app.detener_escucha()
-            BotonIcono:
-                icono: "restart"
-                variante: "contorno"
-                on_release: app.reiniciar_practica()
-            BotonIcono:
-                icono: "headphones"
-                variante: "contorno"
-                activo: app.reproduciendo_audio
-                on_release: app.toggle_reproduccion_audio()
+                        PanelControlPractica:
+                            id: pie_simple
 
 # ==========================================================================================
 #  Ajustes

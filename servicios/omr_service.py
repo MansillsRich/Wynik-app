@@ -9,15 +9,21 @@ Multiplataforma:
 - Android: deshabilitado por completo (Audiveris requiere JVM 25 SE y binarios de escritorio).
 """
 
+import copy
 import os
+import re
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 from typing import Optional
 
 from servicios.almacenamiento import DIRECTORIO_RAIZ, ruta_cache
 
 EXTENSIONES_OMR = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
+_SUFIJO_COMBINADO = ".completo.mxl"
+_RE_DIGITOS = re.compile(r"(\d+)")
 
 
 class ErrorOMR(Exception):
@@ -82,20 +88,133 @@ def filtros_selector_partitura(permitir_omr: Optional[bool] = None) -> tuple[lis
     return filtros, "Elige un archivo MusicXML (.musicxml, .xml o .mxl)."
 
 
-def _buscar_musicxml_generado(carpeta_salida: str) -> Optional[str]:
-    """Busca el archivo MusicXML (.mxl, .musicxml, .xml) generado por Audiveris."""
+def _clave_orden_natural(nombre: str) -> tuple:
+    """Clave de ordenamiento natural para respetar secuencias como mvt1, mvt2, ..., mvt10."""
+    partes = _RE_DIGITOS.split(nombre.lower())
+    return tuple((0, int(p)) if p.isdigit() else (1, p) for p in partes if p)
+
+
+def _buscar_musicxml_generados(carpeta_salida: str) -> list[str]:
+    """Busca y ordena naturalmente los archivos MusicXML generados por Audiveris."""
     prioridad = {".mxl": 0, ".musicxml": 1, ".xml": 2}
     encontrados = []
     for raiz, _, archivos in os.walk(carpeta_salida):
         for nombre in archivos:
-            _, ext = os.path.splitext(nombre.lower())
+            nombre_lower = nombre.lower()
+            if nombre_lower.endswith(_SUFIJO_COMBINADO):
+                continue
+            _, ext = os.path.splitext(nombre_lower)
             if ext in prioridad:
-                ruta = os.path.join(raiz, nombre)
-                encontrados.append((prioridad[ext], -os.path.getmtime(ruta), ruta))
+                ruta = os.path.abspath(os.path.join(raiz, nombre))
+                encontrados.append((prioridad[ext], _clave_orden_natural(nombre), ruta))
     if not encontrados:
-        return None
-    encontrados.sort()
-    return os.path.abspath(encontrados[0][2])
+        return []
+    encontrados.sort(key=lambda item: (item[0], item[1], item[2]))
+    prioridad_principal = encontrados[0][0]
+    return [ruta for prio, _, ruta in encontrados if prio == prioridad_principal]
+
+
+def _buscar_musicxml_generado(carpeta_salida: str) -> Optional[str]:
+    """Busca el archivo MusicXML (.mxl, .musicxml, .xml) generado por Audiveris."""
+    archivos = _buscar_musicxml_generados(carpeta_salida)
+    return archivos[0] if archivos else None
+
+
+def _leer_xml_musicxml(ruta: str) -> ET.Element:
+    """Lee el árbol XML principal de un archivo `.mxl`, `.musicxml` o `.xml`."""
+    if ruta.lower().endswith(".mxl"):
+        with zipfile.ZipFile(ruta, "r") as archivo_zip:
+            entrada_xml = None
+            if "META-INF/container.xml" in archivo_zip.namelist():
+                cont_root = ET.fromstring(archivo_zip.read("META-INF/container.xml"))
+                rootfile = cont_root.find(".//{*}rootfile")
+                if rootfile is not None:
+                    entrada_xml = rootfile.attrib.get("full-path")
+            if not entrada_xml or entrada_xml not in archivo_zip.namelist():
+                candidatos = [
+                    n for n in archivo_zip.namelist()
+                    if n.lower().endswith(".xml") and not n.startswith("META-INF/")
+                ]
+                if not candidatos:
+                    raise ErrorOMR(f"El archivo MXL no contiene XML musical: {ruta}")
+                entrada_xml = candidatos[0]
+            return ET.fromstring(archivo_zip.read(entrada_xml))
+    return ET.parse(ruta).getroot()
+
+
+def _escribir_mxl(raiz: ET.Element, ruta_salida: str) -> str:
+    """Empaqueta un árbol MusicXML en un archivo `.mxl` válido."""
+    nombre_xml = os.path.splitext(os.path.basename(ruta_salida))[0] + ".xml"
+    xml_bytes = ET.tostring(raiz, encoding="utf-8", xml_declaration=True)
+    container_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        "<container>\n"
+        "  <rootfiles>\n"
+        f'    <rootfile full-path="{nombre_xml}"/>\n'
+        "  </rootfiles>\n"
+        "</container>\n"
+    ).encode("utf-8")
+    with zipfile.ZipFile(ruta_salida, "w", compression=zipfile.ZIP_DEFLATED) as archivo_zip:
+        archivo_zip.writestr("META-INF/container.xml", container_xml)
+        archivo_zip.writestr(nombre_xml, xml_bytes)
+    return os.path.abspath(ruta_salida)
+
+
+def _obtener_o_crear_parte(
+    raiz_base: ET.Element,
+    parte_id: str,
+    score_parts_origen: dict[str, ET.Element],
+) -> ET.Element:
+    """Devuelve la etiqueta `<part>` correspondiente en `raiz_base`, o la crea si es nueva."""
+    for parte in raiz_base.findall("./part"):
+        if parte.attrib.get("id") == parte_id:
+            return parte
+
+    part_list = raiz_base.find("./part-list")
+    if part_list is not None and parte_id in score_parts_origen:
+        part_list.append(copy.deepcopy(score_parts_origen[parte_id]))
+
+    nueva_parte = ET.Element("part", {"id": parte_id} if parte_id else {})
+    raiz_base.append(nueva_parte)
+    return nueva_parte
+
+
+def _concatenar_musicxml(rutas: list[str], ruta_salida: str) -> str:
+    """Concatena múltiples archivos MusicXML (`score-partwise`) en un único `.mxl`."""
+    if not rutas:
+        raise ErrorOMR("No hay archivos MusicXML para concatenar.")
+    if len(rutas) == 1:
+        return rutas[0]
+
+    raices = [_leer_xml_musicxml(r) for r in rutas]
+    for raiz, ruta in zip(raices, rutas):
+        if not raiz.tag.endswith("score-partwise"):
+            raise ErrorOMR(f"Formato MusicXML no soportado para concatenar: {ruta}")
+
+    raiz_base = copy.deepcopy(raices[0])
+    conteo_compases = {
+        parte.attrib.get("id", ""): len(parte.findall("measure"))
+        for parte in raiz_base.findall("./part")
+    }
+
+    for raiz_extra in raices[1:]:
+        score_parts_origen = {
+            sp.attrib["id"]: sp
+            for sp in raiz_extra.findall("./part-list/score-part")
+            if "id" in sp.attrib
+        }
+        for parte_extra in raiz_extra.findall("./part"):
+            pid = parte_extra.attrib.get("id", "")
+            parte_destino = _obtener_o_crear_parte(raiz_base, pid, score_parts_origen)
+            offset = conteo_compases.get(pid, 0)
+            medidas = parte_extra.findall("measure")
+            for idx, medida in enumerate(medidas, start=1):
+                medida_copia = copy.deepcopy(medida)
+                medida_copia.set("number", str(offset + idx))
+                parte_destino.append(medida_copia)
+            conteo_compases[pid] = offset + len(medidas)
+
+    return _escribir_mxl(raiz_base, ruta_salida)
 
 
 def convertir_a_musicxml(
@@ -128,6 +247,9 @@ def convertir_a_musicxml(
     nombre_base = os.path.splitext(os.path.basename(ruta_entrada))[0] or "partitura"
     destino = carpeta_salida or ruta_cache(os.path.join("omr_salida", nombre_base))
     os.makedirs(destino, exist_ok=True)
+    ruta_combinada_previa = os.path.join(destino, f"{nombre_base}{_SUFIJO_COMBINADO}")
+    if os.path.isfile(ruta_combinada_previa):
+        os.remove(ruta_combinada_previa)
 
     comando = [
         binario,
@@ -160,8 +282,12 @@ def convertir_a_musicxml(
         resumen = detalle[-1] if detalle else f"código de salida {resultado.returncode}"
         raise ErrorOMR(f"Audiveris falló al procesar la partitura: {resumen}")
 
-    archivo_generado = _buscar_musicxml_generado(destino)
-    if not archivo_generado:
+    archivos_generados = _buscar_musicxml_generados(destino)
+    if not archivos_generados:
         raise ErrorOMR("Audiveris finalizó pero no generó ningún archivo MusicXML.")
 
-    return archivo_generado
+    if len(archivos_generados) == 1:
+        return archivos_generados[0]
+
+    ruta_combinada = os.path.join(destino, f"{nombre_base}{_SUFIJO_COMBINADO}")
+    return _concatenar_musicxml(archivos_generados, ruta_combinada)

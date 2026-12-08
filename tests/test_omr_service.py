@@ -3,10 +3,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
+import zipfile
 from unittest.mock import patch
 
 from servicios.omr_service import (
     ErrorOMR,
+    _buscar_musicxml_generados,
     buscar_binario_audiveris,
     convertir_a_musicxml,
     es_archivo_omr,
@@ -15,6 +18,38 @@ from servicios.omr_service import (
     omr_disponible,
     omr_soportado_en_plataforma,
 )
+from servicios.partitura_service import cargar_partitura
+
+
+def _crear_mxl_minimo(ruta_mxl: str, compases: list[tuple[str, str]]) -> None:
+    """Crea un archivo `.mxl` válido con compases `(numero, paso_nota)` en 4/4."""
+    medidas_xml = []
+    for idx, (num, paso) in enumerate(compases):
+        atributos = (
+            "<attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>"
+            "<clef><sign>G</sign><line>2</line></clef></attributes>"
+            if idx == 0
+            else ""
+        )
+        medidas_xml.append(
+            f'<measure number="{num}">{atributos}'
+            f"<note><pitch><step>{paso}</step><octave>4</octave></pitch>"
+            f"<duration>4</duration><type>whole</type></note></measure>"
+        )
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        "<score-partwise version=\"3.1\">"
+        '<part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>'
+        f'<part id="P1">{"".join(medidas_xml)}</part>'
+        "</score-partwise>"
+    ).encode("utf-8")
+    container = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<container><rootfiles><rootfile full-path="score.xml"/></rootfiles></container>'
+    ).encode("utf-8")
+    with zipfile.ZipFile(ruta_mxl, "w") as zf:
+        zf.writestr("META-INF/container.xml", container)
+        zf.writestr("score.xml", xml)
 
 
 class TestOmrService(unittest.TestCase):
@@ -123,6 +158,54 @@ class TestOmrService(unittest.TestCase):
         self.assertIn("*.pdf", filtros_con_omr)
         self.assertIn("*.png", filtros_con_omr)
         self.assertIn("PDF", msg_con)
+
+    def test_buscar_musicxml_generados_orden_natural_y_excluye_combinado(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for nombre in ("obra.mvt10.mxl", "obra.mvt2.mxl", "obra.mvt1.mxl", "obra.completo.mxl"):
+                with open(os.path.join(tmpdir, nombre), "wb") as f:
+                    f.write(b"PK\x03\x04")
+            encontrados = [os.path.basename(r) for r in _buscar_musicxml_generados(tmpdir)]
+            self.assertEqual(encontrados, ["obra.mvt1.mxl", "obra.mvt2.mxl", "obra.mvt10.mxl"])
+
+    def test_convertir_concatena_multiples_movimientos_y_renumera_compases(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pdf_falso = os.path.join(tmpdir, "mi_obra.pdf")
+            bin_falso = os.path.join(tmpdir, "Audiveris")
+            salida_dir = os.path.join(tmpdir, "salida")
+            with open(pdf_falso, "wb") as f:
+                f.write(b"%PDF-1.4")
+            with open(bin_falso, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\n")
+
+            def fake_run(comando, **_kwargs):
+                os.makedirs(salida_dir, exist_ok=True)
+                _crear_mxl_minimo(os.path.join(salida_dir, "mi_obra.mvt1.mxl"), [("1", "C"), ("2", "D")])
+                _crear_mxl_minimo(os.path.join(salida_dir, "mi_obra.mvt2.mxl"), [("1", "E")])
+                _crear_mxl_minimo(os.path.join(salida_dir, "mi_obra.mvt10.mxl"), [("1", "F")])
+                return subprocess.CompletedProcess(comando, 0, stdout="OK", stderr="")
+
+            with patch("servicios.omr_service.es_plataforma_android", return_value=False):
+                with patch("servicios.omr_service.subprocess.run", side_effect=fake_run):
+                    ruta_combinada = convertir_a_musicxml(
+                        pdf_falso,
+                        carpeta_salida=salida_dir,
+                        ruta_audiveris=bin_falso,
+                    )
+                    # Re-ejecutar no debe duplicar sobre el .completo.mxl previo
+                    ruta_combinada = convertir_a_musicxml(
+                        pdf_falso,
+                        carpeta_salida=salida_dir,
+                        ruta_audiveris=bin_falso,
+                    )
+
+            self.assertTrue(ruta_combinada.endswith("mi_obra.completo.mxl"))
+            with zipfile.ZipFile(ruta_combinada, "r") as zf:
+                raiz = ET.fromstring(zf.read("mi_obra.completo.xml"))
+            numeros = [m.attrib["number"] for m in raiz.findall("./part[@id='P1']/measure")]
+            self.assertEqual(numeros, ["1", "2", "3", "4"])
+
+            notas = cargar_partitura(ruta_combinada)
+            self.assertEqual([n["nombre"] for n in notas], ["C4", "D4", "E4", "F4"])
 
 
 if __name__ == "__main__":
