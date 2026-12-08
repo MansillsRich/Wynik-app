@@ -393,7 +393,7 @@ class WynikApp(MDApp):
         self._actualizar_safe_areas_ios()
 
     def _actualizar_safe_areas_ios(self, *_args):
-        """Calcula `safe_top` y `safe_bottom` reales desde UIKit `safeAreaInsets` en iOS."""
+        """Calcula `safe_top` y `safe_bottom` exactos en píxeles de Kivy desde UIKit `safeAreaInsets`."""
         try:
             from kivy.utils import platform
         except Exception:  # noqa: BLE001
@@ -403,9 +403,11 @@ class WynikApp(MDApp):
             self.safe_bottom = 0.0
             return
 
-        from kivy.metrics import Metrics, dp
-        fallback_top = float(dp(54))
-        fallback_bottom = float(dp(24))
+        from kivy.core.window import Window
+        from kivy.metrics import dp
+
+        fallback_top = float(dp(32))
+        fallback_bottom = float(dp(14))
 
         def _prop(obj, nombre):
             val = getattr(obj, nombre, None)
@@ -413,6 +415,7 @@ class WynikApp(MDApp):
 
         top_pts = 0.0
         bottom_pts = 0.0
+        screen_height_pt = 0.0
         leido = False
         try:
             from pyobjus import autoclass
@@ -448,23 +451,35 @@ class WynikApp(MDApp):
                     ventana = ws.objectAtIndex_(0)
 
             if ventana is not None:
+                bounds = _prop(ventana, "bounds")
+                if bounds is not None and getattr(bounds, "size", None) is not None:
+                    screen_height_pt = float(getattr(bounds.size, "height", 0.0) or 0.0)
                 insets = _prop(ventana, "safeAreaInsets")
                 if insets is not None:
                     top_pts = float(getattr(insets, "top", 0.0) or 0.0)
                     bottom_pts = float(getattr(insets, "bottom", 0.0) or 0.0)
                     leido = True
+
+            if screen_height_pt <= 0.0:
+                UIScreen = autoclass("UIScreen")
+                main_screen = UIScreen.mainScreen()
+                s_bounds = _prop(main_screen, "bounds")
+                if s_bounds is not None and getattr(s_bounds, "size", None) is not None:
+                    screen_height_pt = float(getattr(s_bounds.size, "height", 0.0) or 0.0)
         except Exception as error:  # noqa: BLE001
             print(f"[Wynik] safeAreaInsets iOS fallback: {error}")
 
-        densidad = float(getattr(Metrics, "density", 1.0) or 1.0)
-        if leido and (top_pts > 0.0 or bottom_pts > 0.0):
-            self.safe_top = top_pts * densidad
-            self.safe_bottom = bottom_pts * densidad
+        if leido and (top_pts > 0.0 or bottom_pts > 0.0) and screen_height_pt > 0.0 and Window.height > 0:
+            escala = float(Window.height) / max(screen_height_pt, 1.0)
+            top_pt = min(max(top_pts, 0.0), 54.0)
+            top_pt_optico = max(0.0, top_pt - 8.0)
+            bottom_pt = min(max(bottom_pts, 0.0), 22.0)
+            self.safe_top = top_pt_optico * escala
+            self.safe_bottom = bottom_pt * escala
         else:
-            from kivy.core.window import Window
             es_apaisado = Window.width > Window.height
-            self.safe_top = float(dp(12)) if es_apaisado else fallback_top
-            self.safe_bottom = float(dp(20)) if es_apaisado else fallback_bottom
+            self.safe_top = float(dp(8)) if es_apaisado else fallback_top
+            self.safe_bottom = float(dp(12)) if es_apaisado else fallback_bottom
 
     def _asegurar_permiso_microfono(self, al_conceder=None) -> bool:
         from kivy.utils import platform
