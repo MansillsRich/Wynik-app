@@ -17,12 +17,15 @@
 
 ## 1. Assets del logotipo (`vistas/assets/`) y mockups de referencia (`docs/mockups/`)
 
-### 1.1 Logotipo elegido: Nota Líquida «W» (`vistas/assets/`)
-Archivos ya disponibles en `vistas/assets/`:
-- `wynik_isotipo.png`: isotipo solo sin texto (barra superior junto al título `Wynik`, ícono de ventana `self.icon` y Buildozer; opcionalmente generar copia `512×512 px` al empaquetar).
+### 1.1 Logotipo y assets gráficos glossy (`vistas/assets/`)
+Archivos ya disponibles en `vistas/assets/` listos para usar con `Image(source=...)` en Kivy:
+- `wynik_isotipo.png`: isotipo Nota Líquida «W» solo (barra superior junto al título `Wynik`, ícono de ventana `self.icon` y Buildozer).
 - `wynik_logo_blanco.png`: isotipo + texto blanco `#FFFFFF` (para tarjetas oscuras `#0E5A62`).
+- `fondo_aero.jpg`: fondo líquido Frutiger Aero (`1920×1080`) con degradado cielo-hielo, ondas vítreas en los costados y burbujas suaves para usar en `<Screen> canvas.before`.
+- `ilustracion_portada.png`: ilustración cristalina transparente (`1280×720`) con pentagrama, notas, guitarra y piano para la tarjeta hero de `MenuScreen` (animar con flotación suave y reactividad).
+- `icon_importar.png`, `icon_partituras.png`, `icon_progreso.png`, `icon_ajustes.png`: los 4 íconos principales glossy (`512×512`, PNG transparentes) para los mosaicos de `MenuScreen`.
 
-Si en el futuro se agrega `wynik_logo.png` (texto petróleo `#0E5A62`), puede usarse en pantallas de carga claras; mientras tanto, las cabeceras usan `wynik_isotipo.png` + `Label("Wynik")`. Mantener siempre un fallback limpio si faltara algún archivo.
+Mantener siempre un fallback limpio si faltara algún archivo.
 
 ### 1.2 Mockups visuales de referencia (`docs/mockups/`)
 Los 12 mockups ya están guardados en `docs/mockups/` y deben consultarse antes de editar cada pantalla:
