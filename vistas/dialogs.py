@@ -44,7 +44,8 @@ def mostrar_dialogo(titulo: str, mensaje: str = "", icono: str = "", color_icono
     vista = ModalView(size_hint=(None, None), auto_dismiss=True, background="",
                       background_color=(0, 0, 0, 0), overlay_color=tema.VELO)
     tarjeta = Superficie(orientation="vertical", padding=[dp(22), dp(20), dp(22), dp(16)],
-                         spacing=dp(14), size_hint=(None, None), sombra=True, radio=dp(22))
+                         spacing=dp(14), size_hint=(None, None), sombra=True, radio=dp(22),
+                         fondo=[0.985, 0.996, 1.0, 0.95])
 
     cabecera = BoxLayout(spacing=dp(12), size_hint_y=None)
     if icono:
