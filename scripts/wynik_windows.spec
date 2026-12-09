@@ -89,6 +89,11 @@ hiddenimports = (
     + [
         "sounddevice",
         "_sounddevice_data",
+        "win32timezone",
+        "win32file",
+        "win32api",
+        "win32con",
+        "pywintypes",
         "kivy.core.audio.audio_sdl2",
         "kivy.core.clipboard.clipboard_sdl2",
         "kivy.core.image.img_pil",
