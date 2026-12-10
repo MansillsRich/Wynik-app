@@ -99,12 +99,12 @@ class EstimadorPolifonico:
 
     def _saliencia_notas(
         self, residual: np.ndarray, espectro_orig: np.ndarray, max_espectro: float
-    ) -> Tuple[np.ndarray, np.ndarray]:
+    ) -> np.ndarray:
         """Calcula la saliencia armónica de cada nota MIDI candidata sobre el espectro residual."""
         num_notas = len(self._midis)
         saliencias = np.zeros(num_notas, dtype=np.float64)
-        e_fund = np.zeros(num_notas, dtype=np.float64)
         max_bin = len(espectro_orig) - 1
+        umbral_armonico = UMBRAL_FUNDAMENTAL_REL * max_espectro
 
         for idx, armonicos in enumerate(self._rangos):
             b0_ini, b0_fin = armonicos[0]
@@ -113,14 +113,13 @@ class EstimadorPolifonico:
             segmento = residual[b0_ini:b0_fin]
             rel_pico = int(np.argmax(segmento))
             pico_f0 = float(segmento[rel_pico])
-            e_fund[idx] = pico_f0
-            if pico_f0 < UMBRAL_FUNDAMENTAL_REL * max_espectro:
+            if pico_f0 < umbral_armonico:
                 continue
 
             # Verificar que la fundamental corresponda a un pico local del espectro original
             # y no al faldón (leakage) de una nota vecina más fuerte.
             b_pico = b0_ini + rel_pico
-            if b_pico > 0 and b_pico < max_bin:
+            if 0 < b_pico < max_bin:
                 val_orig = float(espectro_orig[b_pico])
                 if val_orig < float(espectro_orig[b_pico - 1]) or val_orig < float(espectro_orig[b_pico + 1]):
                     continue
@@ -128,7 +127,6 @@ class EstimadorPolifonico:
             total = 0.0
             impares = 0.0
             activos = 0
-            umbral_armonico = UMBRAL_FUNDAMENTAL_REL * max_espectro
             for h_idx, (b_ini, b_fin) in enumerate(armonicos):
                 if b_fin <= b_ini:
                     continue
@@ -144,7 +142,7 @@ class EstimadorPolifonico:
                 # Dar prioridad a fundamentales con serie armónica más completa frente a sobretonos aislados.
                 saliencias[idx] = total * (1.0 + 0.12 * max(0, activos - 1))
 
-        return saliencias, e_fund
+        return saliencias
 
     def estimar(self, trama: np.ndarray) -> EstimacionPolifonica:
         """Extrae hasta `max_notas` alturas MIDI activas en `trama`."""
@@ -166,7 +164,7 @@ class EstimadorPolifonico:
         saliencia_inicial = 0.0
 
         for paso in range(self.max_notas):
-            saliencias, _ = self._saliencia_notas(residual, espectro, max_espectro)
+            saliencias = self._saliencia_notas(residual, espectro, max_espectro)
             if usadas:
                 for u in usadas:
                     saliencias[u] = 0.0

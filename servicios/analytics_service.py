@@ -140,7 +140,7 @@ def registrar_evento(
             eventos.append(evento)
             eventos = eventos[-MAXIMO_EVENTOS:]
 
-            if not escribir_json(ARCHIVO_ANALITICA, eventos):
+            if not escribir_json(ARCHIVO_ANALITICA, eventos, indent=None):
                 logger.error("No se pudo persistir el evento '%s' en %s.", evento["event_name"], ARCHIVO_ANALITICA)
                 return None
 

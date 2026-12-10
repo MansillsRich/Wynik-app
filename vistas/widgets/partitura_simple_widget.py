@@ -106,18 +106,6 @@ class PartituraSimpleWidget(Widget):
             cy = self.y + (self.height - dp(30)) / 2
             factor = max(0.8, min(float(self.escala_fuente), 1.5))
             espacio = dp(66) * factor
-            max_filas = min(
-                3,
-                max(
-                    (
-                        len(n.get("nombres") or ())
-                        if isinstance(n, dict) and n.get("es_acorde")
-                        else 1
-                        for n in self.notas
-                    ),
-                    default=1,
-                ),
-            )
             ancho_act = dp(58) * factor
             ancho_nor = dp(48) * factor
             gap_y = dp(4) * factor

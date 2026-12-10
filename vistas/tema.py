@@ -72,7 +72,6 @@ NEUTRO_SUAVE = (0.890, 0.945, 0.961, 0.85)       # #E3F1F5
 
 SOMBRA = (0.020, 0.320, 0.380, 0.13)             # sombra ambiental fría
 VELO = (0.039, 0.145, 0.169, 0.45)               # fondo frío translúcido de los diálogos
-BRILLO_ESPECULAR = (1.000, 1.000, 1.000, 0.30)   # reflejo superior curvo en botones gel y hero
 HALO_ACTUAL = (0.000, 0.706, 0.847, 0.38)        # resplandor cian vibrante en la nota actual y guía
 
 # Estado visual del resultado → (color, fondo suave, icono, etiqueta breve)
@@ -125,7 +124,6 @@ ALTO_BAJO = 480     # por debajo, la práctica se reparte en dos columnas (apais
 
 # ------------------------------------------------------------------------------ animaciones (s)
 DURACION_TRANSICION = 0.26
-DURACION_ANIMACION = 0.18
 DURACION_PULSACION_ENTRADA = 0.08
 DURACION_PULSACION_SALIDA = 0.16
 DURACION_FILTRO = 0.18

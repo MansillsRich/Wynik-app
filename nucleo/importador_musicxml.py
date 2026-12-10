@@ -22,8 +22,8 @@ import re
 from typing import Dict, Iterator, List, Optional, Tuple
 
 from nucleo.instrumentos import GUITARRA, perfil_por_nombre
-from nucleo.musica import (Altura, Armadura, CambioTempo, Clave, Compas, Evento, Ligadura, MapaTempo, NotaEvento,
-                           OrigenTransposicion, Parte, Partitura, Transposicion)
+from nucleo.musica import (Altura, Armadura, CambioTempo, Clave, Compas, Evento, Ligadura, LigaduraExpresion,
+                           MapaTempo, NotaEvento, OrigenTransposicion, Parte, Partitura, Transposicion)
 
 EXTENSIONES = (".musicxml", ".xml", ".mxl")
 CONVENCIONES_GUITARRA = ("auto", "sonora", "escrita_octava_alta")
@@ -149,15 +149,18 @@ def _convertir_parte(parte_id: str, nombre: str, pentagramas_m21: List, mapa: Ma
 
     # Primera pasada: alturas escritas, transposición declarada y estructura.
     crudos = []  # (inicio, duración, [(escrita, sonora_declarada, ligadura)], pentagrama, voz, compás, adorno)
+    posiciones_m21: Dict[int, Dict[int, Tuple[float, str]]] = {}
     semitonos_declarados: List[int] = []
     clave_cambio_octava = 0
     sin_altura = 0
     for pentagrama, m21_parte in enumerate(pentagramas_m21, start=1):
+        mapa_elem = posiciones_m21.setdefault(pentagrama, {})
         intervalos = _intervalos_declarados(m21_parte)
         for c in m21_parte.recurse().getElementsByClass(clef.Clef):
             if getattr(c, "octaveChange", 0) and not clave_cambio_octava:
                 clave_cambio_octava = int(c.octaveChange)
         for compas, inicio, voz, elemento in _recorrer(m21_parte):
+            mapa_elem[id(elemento)] = (inicio, voz)
             adorno = bool(elemento.duration.isGrace)
             duracion = 0.0 if adorno else float(elemento.quarterLength)
             figura = (str(elemento.duration.type or ""), int(elemento.duration.dots or 0))
@@ -216,9 +219,42 @@ def _convertir_parte(parte_id: str, nombre: str, pentagramas_m21: List, mapa: Ma
                               figura, puntillos))
     eventos.sort(key=lambda e: (e.inicio_negras, e.pentagrama, e.voz))
     claves, armaduras, compases, inicios_compas = _estructura_de_notacion(pentagramas_m21)
+    ligaduras_exp = _ligaduras_expresion(pentagramas_m21, posiciones_m21)
     return Parte(parte_id, nombre, tuple(eventos), len(pentagramas_m21), transposicion,
                  perfil.clave if perfil else None, clave_cambio_octava,
-                 claves, armaduras, compases, inicios_compas)
+                 claves, armaduras, compases, inicios_compas, ligaduras_exp)
+
+
+def _ligaduras_expresion(pentagramas_m21: List,
+                         posiciones_m21: Dict[int, Dict[int, Tuple[float, str]]]) -> Tuple[LigaduraExpresion, ...]:
+    """Extrae ligaduras de expresión (`<slur>`) de cada pentagrama."""
+    from music21 import spanner
+
+    vistas = set()
+    resultado: List[LigaduraExpresion] = []
+    for pentagrama, m21_parte in enumerate(pentagramas_m21, start=1):
+        mapa = posiciones_m21.get(pentagrama, {})
+        for slur in m21_parte.recurse().getElementsByClass(spanner.Slur):
+            primero = slur.getFirst()
+            ultimo = slur.getLast()
+            if primero is None or ultimo is None or primero is ultimo:
+                continue
+            pos_ini = mapa.get(id(primero))
+            pos_fin = mapa.get(id(ultimo))
+            if pos_ini is None:
+                pos_ini = (float(primero.getOffsetInHierarchy(m21_parte)), "1")
+            if pos_fin is None:
+                pos_fin = (float(ultimo.getOffsetInHierarchy(m21_parte)), pos_ini[1])
+            inicio, voz = pos_ini
+            fin, _ = pos_fin
+            if fin <= inicio + 1e-9:
+                continue
+            clave = (pentagrama, voz, round(inicio, 6), round(fin, 6))
+            if clave not in vistas:
+                vistas.add(clave)
+                resultado.append(LigaduraExpresion(pentagrama, voz, inicio, fin))
+    resultado.sort(key=lambda l: (l.inicio_negras, l.pentagrama, l.voz, l.fin_negras))
+    return tuple(resultado)
 
 
 def _estructura_de_notacion(pentagramas_m21: List):

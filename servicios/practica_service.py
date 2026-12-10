@@ -141,7 +141,8 @@ class ControladorPractica:
             ruido_inicial = self.ruido
         motor = MotorDeEscucha(self.opciones.perfil, self.opciones.la4, ruido_inicial,
                                captura=self.fabrica_captura(), al_evento=self.encolar_evento,
-                               sesion=self._numero_sesion, usar_hilo=self.usar_hilo)
+                               sesion=self._numero_sesion, usar_hilo=self.usar_hilo,
+                               polifonico=bool(self.opciones.evaluar_acordes))
         motor.iniciar()  # puede lanzar MicrofonoNoDisponibleError
         self.motor = motor
         if not self.opciones.sensibilidad_manual and self.opciones.calibrar and self.ruido is None:

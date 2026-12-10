@@ -51,7 +51,7 @@ class Analizador:
     def __init__(self, frecuencia_muestreo: float, perfil: PerfilInstrumento,
                  ruido: Optional[PerfilDeRuido] = None, la4: float = LA4_HZ,
                  al_evento: Optional[Callable[[EventoInterpretacion], None]] = None,
-                 sesion: int = 0):
+                 sesion: int = 0, polifonico: bool = True):
         self.frecuencia_muestreo = float(frecuencia_muestreo)
         self.perfil = perfil
         self.la4 = float(la4)
@@ -61,14 +61,17 @@ class Analizador:
         self.sesion = sesion
         f_min, f_max = perfil.rango_busqueda_hz(self.la4, self.frecuencia_muestreo)
         self.estimador = EstimadorYin(self.frecuencia_muestreo, f_min, f_max, umbral=p.umbral_yin)
-        longitud_poli = max(4096, _potencia_de_2(round(0.090 * self.frecuencia_muestreo)))
-        self.estimador_polifonico = EstimadorPolifonico(
-            self.frecuencia_muestreo,
-            midi_min=perfil.midi_min,
-            midi_max=perfil.midi_max,
-            la4=self.la4,
-            longitud_ventana=longitud_poli,
-        )
+        if polifonico:
+            longitud_poli = max(4096, _potencia_de_2(round(0.090 * self.frecuencia_muestreo)))
+            self.estimador_polifonico: Optional[EstimadorPolifonico] = EstimadorPolifonico(
+                self.frecuencia_muestreo,
+                midi_min=perfil.midi_min,
+                midi_max=perfil.midi_max,
+                la4=self.la4,
+                longitud_ventana=longitud_poli,
+            )
+        else:
+            self.estimador_polifonico = None
         self.salto = max(1, int(round(DURACION_SALTO_S * self.frecuencia_muestreo)))
         self.ventana_flujo = 2 * self.salto
         self._nfft_flujo = _potencia_de_2(self.ventana_flujo)
@@ -82,8 +85,9 @@ class Analizador:
         f_grave = midi_a_frecuencia(perfil.midi_min, self.la4)
         self.ventana_nivel_largo = int(min(max(self.salto, round(1.5 * self.frecuencia_muestreo / f_grave)),
                                            round(0.060 * self.frecuencia_muestreo)))
+        longitud_poli = self.estimador_polifonico.longitud_ventana if self.estimador_polifonico is not None else 0
         self.longitud_historia = max(self.estimador.longitud_trama, self.ventana_flujo,
-                                     self.ventana_nivel_largo, self.estimador_polifonico.longitud_ventana)
+                                     self.ventana_nivel_largo, longitud_poli)
         self.segmentador = Segmentador(
             p, self.ruido.umbral_silencio_dbfs, self.ruido.umbral_minimo_dbfs,
             perfil.midi_min, perfil.midi_max, self.estimador.duracion_trama_s, self.la4,
@@ -196,8 +200,9 @@ class Analizador:
                           aperiodicidad=float(aperiodicidades[k]),
                           inicio_trama=t - longitud / sr)
             for evento in self.segmentador.procesar(trama):
-                if evento.tipo in (TipoEvento.NOTA, TipoEvento.FUERA_DE_RANGO,
-                                   TipoEvento.BAJA_CONFIANZA, TipoEvento.INESTABLE):
+                if (self.estimador_polifonico is not None
+                        and evento.tipo in (TipoEvento.NOTA, TipoEvento.FUERA_DE_RANGO,
+                                            TipoEvento.BAJA_CONFIANZA, TipoEvento.INESTABLE)):
                     fin_poli = int(fines[k])
                     ini_poli = fin_poli - self.estimador_polifonico.longitud_ventana
                     if ini_poli >= 0:

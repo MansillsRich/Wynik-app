@@ -54,13 +54,27 @@ def cargar_historial(ruta_archivo: Optional[str] = None) -> List[Dict[str, str]]
 
 def guardar_historial(historial: List[Dict[str, str]], ruta_archivo: Optional[str] = None) -> None:
     """
-    Guarda la lista de partituras en el archivo de historial en formato JSON con indentación.
+    Guarda la lista de partituras en el archivo de historial de forma atómica.
     """
+    import tempfile
+    ruta = _ruta(ruta_archivo)
+    directorio = os.path.dirname(os.path.abspath(ruta)) or "."
+    temporal = None
     try:
-        with open(_ruta(ruta_archivo), "w", encoding="utf-8") as archivo:
+        os.makedirs(directorio, exist_ok=True)
+        descriptor, temporal = tempfile.mkstemp(prefix=".historial_", suffix=".json", dir=directorio)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as archivo:
             json.dump(historial, archivo, ensure_ascii=False, indent=2)
+        os.replace(temporal, ruta)
+        temporal = None
     except OSError as error:
         print(f"[HistorialService] Error al guardar historial: {error}")
+    finally:
+        if temporal and os.path.exists(temporal):
+            try:
+                os.remove(temporal)
+            except OSError:
+                pass
 
 
 def agregar_al_historial(

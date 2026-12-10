@@ -79,12 +79,17 @@ def refinar_fundamental(tramas: np.ndarray, frecuencias: np.ndarray, frecuencia_
     resultado = np.array(frecuencias, dtype=np.float64, copy=True)
     if x.ndim != 2 or not x.shape[0]:
         return resultado
+    validos = np.flatnonzero(np.isfinite(resultado) & (resultado >= FRECUENCIA_MINIMA_REFINAMIENTO_HZ))
+    if validos.size == 0:
+        return resultado
     ventana = np.hanning(x.shape[1])
+    sub = x[validos]
+    sub = (sub - sub.mean(axis=1, keepdims=True)) * ventana
+    magnitudes = np.abs(np.fft.rfft(sub, n=NFFT_REFINAMIENTO, axis=1))
     ancho_bin = frecuencia_muestreo / NFFT_REFINAMIENTO
-    for i, f in enumerate(frecuencias):
-        if not np.isfinite(f) or f < FRECUENCIA_MINIMA_REFINAMIENTO_HZ:
-            continue
-        magnitud = np.abs(np.fft.rfft((x[i] - x[i].mean()) * ventana, n=NFFT_REFINAMIENTO))
+    for idx_local, i in enumerate(validos):
+        f = float(resultado[i])
+        magnitud = magnitudes[idx_local]
         desde = int(np.ceil(f * 2 ** (BUSQUEDA_REFINAMIENTO_CENTS[0] / 1200) / ancho_bin))
         hasta = int(np.floor(f * 2 ** (BUSQUEDA_REFINAMIENTO_CENTS[1] / 1200) / ancho_bin))
         if hasta - desde < 2 or hasta + 2 >= len(magnitud):
@@ -170,14 +175,17 @@ class EstimadorYin:
         x = np.asarray(tramas, dtype=np.float64)
         if x.ndim == 1:
             x = x[None, :]
-        dprima = self.diferencia_normalizada(x)
-        energia = np.sum(x[:, -self.longitud_trama:] ** 2, axis=1)
-        frecuencias = np.full(x.shape[0], np.nan)
-        aperiodicidades = np.ones(x.shape[0])
-        for i in range(x.shape[0]):
-            if energia[i] <= 1e-12:
-                continue
-            tau, valor = self._elegir_periodo(dprima[i])
+        n = x.shape[0]
+        frecuencias = np.full(n, np.nan)
+        aperiodicidades = np.ones(n)
+        ventana_energia = x[:, -self.longitud_trama:]
+        energia = np.einsum("ij,ij->i", ventana_energia, ventana_energia)
+        activos = np.flatnonzero(energia > 1e-12)
+        if activos.size == 0:
+            return frecuencias, aperiodicidades
+        dprima = self.diferencia_normalizada(x[activos])
+        for idx_local, i in enumerate(activos):
+            tau, valor = self._elegir_periodo(dprima[idx_local])
             if tau is None:
                 continue
             frecuencias[i] = self.frecuencia_muestreo / tau

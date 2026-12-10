@@ -45,7 +45,8 @@ class MotorDeEscucha:
                  captura: Optional[CapturaBase] = None,
                  al_evento: Optional[Callable[[EventoInterpretacion], None]] = None,
                  al_calibrar: Optional[Callable[[PerfilDeRuido], None]] = None,
-                 sesion: int = 1, usar_hilo: bool = True, dispositivo=None):
+                 sesion: int = 1, usar_hilo: bool = True, dispositivo=None,
+                 polifonico: bool = True):
         self.perfil = perfil
         self.la4 = float(la4)
         self.ruido = ruido
@@ -54,6 +55,7 @@ class MotorDeEscucha:
         self.al_calibrar = al_calibrar
         self.sesion = int(sesion)
         self.usar_hilo = usar_hilo
+        self.polifonico = bool(polifonico)
         self.analizador: Optional[Analizador] = None
         self.ultimo_error: Optional[str] = None
         self.errores = 0
@@ -77,7 +79,7 @@ class MotorDeEscucha:
     def preparar(self, frecuencia_muestreo: float) -> Analizador:
         """Crea el analizador para una frecuencia de muestreo (sin abrir dispositivos)."""
         self.analizador = Analizador(frecuencia_muestreo, self.perfil, self.ruido, self.la4,
-                                     sesion=self.sesion)
+                                     sesion=self.sesion, polifonico=self.polifonico)
         return self.analizador
 
     def iniciar(self) -> None:

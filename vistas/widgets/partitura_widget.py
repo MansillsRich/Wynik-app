@@ -240,6 +240,9 @@ class PartituraWidget(Widget):
                 Line(bezier=[X(e.x), y0, X(e.x) + 0.2 * espacio, y0 - sentido * 0.6 * espacio,
                              X(e.x) + 1.4 * espacio, y0 - sentido * 1.0 * espacio,
                              X(e.x) + 0.9 * espacio, y0 - sentido * 2.3 * espacio], width=grosor * 1.3)
+        elif t == "barra_corchea":
+            Line(points=[X(e.x), Y(e.y), X(e.x2), Y(e.y2)],
+                 width=max(grosor * 2.6, espacio * 0.34), cap="none")
         elif t == "linea_adicional":
             Line(points=[X(e.x), Y(e.y), X(e.x2), Y(e.y)], width=grosor * 1.2)
         elif t == "puntillo":
