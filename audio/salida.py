@@ -14,12 +14,24 @@ sin lanzar excepciones.
 
 from __future__ import annotations
 
+import sys
 import threading
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 
 FRECUENCIA_SALIDA = 44100
+
+
+def _es_android() -> bool:
+    """True cuando la app corre en Android (APK Buildozer / python-for-android)."""
+    if sys.platform == "android" or hasattr(sys, "getandroidapilevel"):
+        return True
+    try:
+        from kivy.utils import platform
+        return platform == "android"
+    except Exception:
+        return False
 
 
 def _clic_metronomo(fuerte: bool, sample_rate: int = FRECUENCIA_SALIDA) -> np.ndarray:
@@ -46,12 +58,22 @@ def _remuestrear(muestras: np.ndarray, origen_sr: int, destino_sr: int) -> np.nd
 
 
 class MezcladorSalida:
-    """Mezclador ligero de metrónomo + pista de referencia sobre `sounddevice.OutputStream`."""
+    """Mezclador ligero de metrónomo + pista de referencia (`sounddevice` en escritorio, `AudioTrack` en Android)."""
 
-    def __init__(self, sample_rate: int = FRECUENCIA_SALIDA):
+    def __init__(
+        self,
+        sample_rate: int = FRECUENCIA_SALIDA,
+        usar_android: Optional[bool] = None,
+        autoclass_fn: Optional[Callable[[str], object]] = None,
+    ):
         self.sample_rate = int(sample_rate)
+        self._usar_android = _es_android() if usar_android is None else bool(usar_android)
+        self._autoclass = autoclass_fn
         self._lock = threading.Lock()
         self._stream = None
+        self._android_track = None
+        self._android_hilo: Optional[threading.Thread] = None
+        self._android_activo = False
 
         # Metrónomo
         self._clic_fuerte = _clic_metronomo(True, self.sample_rate)
@@ -75,6 +97,8 @@ class MezcladorSalida:
 
     # ------------------------------------------------------------------ ciclo de vida del stream
     def _asegurar_stream(self) -> bool:
+        if self._usar_android:
+            return self._asegurar_stream_android()
         if self._stream is not None:
             return True
         stream = None
@@ -99,6 +123,66 @@ class MezcladorSalida:
                     pass
             return False
 
+    def _asegurar_stream_android(self) -> bool:
+        if self._android_track is not None and self._android_activo:
+            return True
+        try:
+            autoclass = self._autoclass
+            if autoclass is None:
+                from jnius import autoclass as jnius_autoclass
+                autoclass = jnius_autoclass
+
+            AudioTrack = autoclass("android.media.AudioTrack")
+            AudioFormat = autoclass("android.media.AudioFormat")
+            AudioManager = autoclass("android.media.AudioManager")
+
+            stream_type = int(AudioManager.STREAM_MUSIC)
+            channel_config = int(AudioFormat.CHANNEL_OUT_MONO)
+            audio_format = int(AudioFormat.ENCODING_PCM_16BIT)
+            mode_stream = int(AudioTrack.MODE_STREAM)
+
+            min_buf = int(AudioTrack.getMinBufferSize(self.sample_rate, channel_config, audio_format))
+            if min_buf <= 0:
+                raise RuntimeError(f"AudioTrack.getMinBufferSize devolvió {min_buf}")
+
+            buf_size = max(min_buf, 512 * 2 * 4)
+            track = AudioTrack(stream_type, self.sample_rate, channel_config, audio_format, buf_size, mode_stream)
+            if track.getState() != AudioTrack.STATE_INITIALIZED:
+                track.release()
+                raise RuntimeError("AudioTrack no inicializado")
+
+            self._android_track = track
+            self._android_activo = True
+            track.play()
+
+            hilo = threading.Thread(target=self._bucle_android, daemon=True)
+            self._android_hilo = hilo
+            hilo.start()
+            return True
+        except Exception as error:
+            print(f"[Wynik] Error iniciando AudioTrack Android: {error}")
+            self._android_track = None
+            self._android_activo = False
+            return False
+
+    def _bucle_android(self) -> None:
+        frames = 512
+        while self._android_activo:
+            track = self._android_track
+            if track is None:
+                break
+            try:
+                buf = self._generar_bloque(frames)
+                pcm = (buf * 32767.0).astype("<i2").tobytes()
+                escritos = track.write(pcm, 0, len(pcm))
+                if isinstance(escritos, int) and escritos < 0:
+                    print(f"[Wynik] AudioTrack.write devolvió {escritos}")
+                    break
+            except Exception as error:
+                if self._android_activo:
+                    print(f"[Wynik] Error escribiendo en AudioTrack Android: {error}")
+                break
+
     def _cerrar_si_inactivo(self) -> None:
         if not self._metro_activo and not self._pista_sonando:
             self.cerrar()
@@ -114,6 +198,20 @@ class MezcladorSalida:
                     stream.close()
             except Exception:
                 pass
+
+        self._android_activo = False
+        track = self._android_track
+        self._android_track = None
+        hilo = self._android_hilo
+        self._android_hilo = None
+        if track is not None:
+            try:
+                track.stop()
+                track.release()
+            except Exception:
+                pass
+        if hilo is not None and hilo.is_alive() and threading.current_thread() is not hilo:
+            hilo.join(timeout=0.5)
 
     # ------------------------------------------------------------------ metrónomo
     def iniciar_metronomo(self, bpm: float, pulsos_compas: int = 4, volumen: float = 0.85) -> bool:
@@ -213,7 +311,7 @@ class MezcladorSalida:
             self._pista_pos = min(pos, len(self._pista_muestras))
 
     # ------------------------------------------------------------------ callback de audio
-    def _callback(self, outdata, frames, _time_info, _status):
+    def _generar_bloque(self, frames: int) -> np.ndarray:
         buf = np.zeros(frames, dtype=np.float32)
         with self._lock:
             # 1. Mezclar pista de referencia
@@ -260,4 +358,7 @@ class MezcladorSalida:
                     idx += paso
 
         np.clip(buf, -0.98, 0.98, out=buf)
-        outdata[:, 0] = buf
+        return buf
+
+    def _callback(self, outdata, frames, _time_info, _status):
+        outdata[:, 0] = self._generar_bloque(frames)
