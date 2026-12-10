@@ -2350,14 +2350,6 @@ class WynikApp(MDApp):
                     self._iniciar_metronomo()
                 if self.pista_en_practica and self.volumen_pista > 0.01:
                     self._iniciar_pista_simultanea()
-        # Actualizar caída continua de la cascada de piano en modo seguir_tempo
-        if (
-            self.instrumento == "piano"
-            and self.seguir_de_largo
-            and self.estado_practica == "escuchando"
-            and self.modelo_guia.get("tipo") == "piano"
-        ):
-            self._actualizar_cascada_piano_en_vivo()
         self.detector = controlador.motor
         if actualizacion.terminada:
             self._detener_metronomo()
@@ -2725,22 +2717,30 @@ class WynikApp(MDApp):
         mano = "derecha" if principal >= 60 else "izquierda"
         dedos = digitacion.digitacion_piano(alturas, mano) if len(alturas) > 1 else None
         mapa_dedos = dict(zip(sorted(set(alturas)), dedos)) if dedos else {}
-        cascada, tiempo_obj = self._construir_cascada_piano()
+        from .piano import VENTANA_S
+        pista = self._pista_visual_piano()
+        actual = int(self.indice_actual)
+        ataque = pista.notas[actual]
         todos_midis = list(alturas)
-        for item in cascada[:6]:
-            todos_midis.extend(item.get("midis", ()))
+        for proxima in pista.en_ventana(ataque.inicio, ataque.inicio + VENTANA_S):
+            todos_midis.extend(proxima.midis)
+        rango = digitacion.rango_teclado(todos_midis)
+        anterior = self.modelo_guia.get("rango")
+        if (self.modelo_guia.get("pista") is pista and anterior
+                and anterior[0] <= min(todos_midis) <= max(todos_midis) <= anterior[1]
+                and anterior[1] - anterior[0] <= rango[1] - rango[0] + 12):
+            rango = anterior
         self.modelo_guia = {
             "tipo": "piano",
-            "rango": digitacion.rango_teclado(todos_midis or alturas),
+            "rango": rango,
             "teclas": alturas,
             "principal": principal,
             "dedos": mapa_dedos,
             "detectada": None,
             "acierto": None,
-            "cascada": cascada,
-            "tiempo_objetivo_s": tiempo_obj,
-            "ventana_s": 2.5,
-            "escuchando": self.estado_practica == "escuchando",
+            "pista": pista,
+            "indice": actual,
+            "tiempo_objetivo_s": ataque.inicio,
             "modo_espera": not bool(self.seguir_de_largo),
         }
         if len(alturas) > 1:
@@ -2762,61 +2762,29 @@ class WynikApp(MDApp):
             return float(self.notas_partitura[self.indice_actual].get("inicio_s", 0.0)) / factor
         return 0.0
 
-    def _construir_cascada_piano(self) -> tuple[list[dict], float]:
-        """Devuelve `(items_cascada, tiempo_objetivo_s)` para la cascada continua a 45 FPS."""
+    def _pista_visual_piano(self):
+        from nucleo.sesion import notas_esperadas
+        from .piano import PistaPiano
+
         notas = self.notas_partitura
-        if not notas:
-            return [], 0.0
-        idx = max(0, min(int(self.indice_actual), len(notas) - 1))
-        items: list[dict] = []
-        if not self.seguir_de_largo:
-            # Modo esperar_nota: línea de tiempo uniforme (0.55 s por nota) para deslizamiento suave
-            paso_s = 0.55
-            tiempo_obj = idx * paso_s
-            for k in range(max(0, idx - 1), min(len(notas), idx + 8)):
-                n = notas[k]
-                midis = [int(round(m)) for m in (n.get("alturas_midi") or ([n["midi"]] if n.get("midi") is not None else []))]
-                if not midis:
-                    continue
-                items.append({
-                    "midis": midis,
-                    "inicio_s": k * paso_s,
-                    "duracion_s": 0.42,
-                    "es_actual": k == idx,
-                })
-            return items, tiempo_obj
+        tempo = self.bpm, self.factor_tempo
+        anterior = getattr(self, "_cache_pista_piano", None)
+        if anterior is not None and anterior[0] is notas and anterior[1] == tempo:
+            return anterior[2]
+        pista = PistaPiano(notas_esperadas(notas, *tempo))
+        self._cache_pista_piano = notas, tempo, pista
+        return pista
 
-        # Modo seguir_tempo: tiempos reales escalados por factor_tempo (ventana 2.5 s)
-        factor = max(0.25, float(self.factor_tempo or 1.0))
-        t_act = self._tiempo_actual_cascada()
-        for k in range(max(0, idx - 2), min(len(notas), idx + 20)):
-            n = notas[k]
-            ini = float(n.get("inicio_s", 0.0)) / factor
-            dur = max(0.20, float(n.get("duracion_s", 0.45)) / factor)
-            if ini - t_act > 3.2:
-                break
-            if (ini + dur) < t_act - 0.5:
-                continue
-            midis = [int(round(m)) for m in (n.get("alturas_midi") or ([n["midi"]] if n.get("midi") is not None else []))]
-            if not midis:
-                continue
-            items.append({
-                "midis": midis,
-                "inicio_s": ini,
-                "duracion_s": dur,
-                "es_actual": k == idx,
-            })
-        return items, t_act
-
-    def _actualizar_cascada_piano_en_vivo(self):
-        cascada, tiempo_obj = self._construir_cascada_piano()
-        modelo = dict(self.modelo_guia)
-        modelo["cascada"] = cascada
-        modelo["tiempo_objetivo_s"] = tiempo_obj
-        modelo["ventana_s"] = 2.5
-        modelo["escuchando"] = self.estado_practica == "escuchando"
-        modelo["modo_espera"] = not bool(self.seguir_de_largo)
-        self.modelo_guia = modelo
+    def _reloj_visual_piano(self):
+        """Posición de render respecto del origen de ataques que usa la sesión."""
+        ctrl = self.controlador
+        if (ctrl is None or ctrl.estado not in ("escuchando", "pausada", "terminada")
+                or ctrl.sesion is None or ctrl.sesion.t0 is None):
+            return None
+        sesion = ctrl.sesion
+        instante = ctrl._inicio_pausa if ctrl.estado == "pausada" else ctrl.reloj()
+        origen = sesion.inicio_esperado(0) - sesion.notas[0].inicio_s
+        return instante - origen
 
     def _marcar_detectada_en_teclado(self, midi):
         if self.modelo_guia.get("tipo") != "piano" or midi is None:

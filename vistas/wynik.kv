@@ -1666,8 +1666,11 @@ ScreenManager:
 
 <InterpreteScreen>:
     name: "interprete"
+    on_pre_enter: guia_widget.activa = True
     on_enter: pie.respirar_boton = True
-    on_pre_leave: pie.respirar_boton = False
+    on_pre_leave:
+        pie.respirar_boton = False
+        guia_widget.activa = False
     on_leave: pie.respirar_boton = False
     BoxLayout:
         orientation: "vertical"
@@ -1755,6 +1758,7 @@ ScreenManager:
                 partitura: bloque_partitura
                 guia: bloque_guia
                 pie: pie
+                guia_piano: app.instrumento == "piano"
                 # ------------------------------------------------ nota esperada y resultado (HUD)
                 Superficie:
                     id: foco
@@ -1860,6 +1864,8 @@ ScreenManager:
                         id: guia_widget
                         modelo: app.modelo_guia
                         solfeo: app.notacion_solfeo
+                        estado_practica: app.estado_practica
+                        reloj_piano: app._reloj_visual_piano
                     Secundario:
                         text: app.texto_guia
                         halign: "center"

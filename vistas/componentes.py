@@ -1744,6 +1744,7 @@ class DisposicionPractica(Layout):
     partitura = ObjectProperty(None, allownone=True)
     guia = ObjectProperty(None, allownone=True)
     pie = ObjectProperty(None, allownone=True)
+    guia_piano = BooleanProperty(False)
     modo = StringProperty("vertical")
     alto_visible = NumericProperty(0)
     alto_minimo = NumericProperty(0)
@@ -1755,7 +1756,8 @@ class DisposicionPractica(Layout):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.bind(pos=self._trigger_layout, size=self._trigger_layout, alto_visible=self._trigger_layout)
+        self.bind(pos=self._trigger_layout, size=self._trigger_layout,
+                  alto_visible=self._trigger_layout, guia_piano=self._trigger_layout)
 
     def on_pie(self, *args):
         if self.pie is not None:
@@ -1803,6 +1805,11 @@ class DisposicionPractica(Layout):
             self._poner(self.pie, x0, self.y + m, ancho, h_pie)
         elif modo == "amplia":
             h_part = max(self.MIN_PARTITURA, min(alto * 0.5, dp(320)))
+            if self.guia_piano:
+                # Reserva las alturas naturales de la evaluación y el pie antes
+                # de repartir el resto entre pentagrama y piano.
+                abajo_minimo = max(h_foco + g + h_pie, self.MIN_GUIA)
+                h_part = max(self.MIN_PARTITURA, min(h_part, alto - g - abajo_minimo))
             self._poner(self.partitura, x0, y_top - h_part, ancho, h_part)
             abajo = alto - h_part - g
             ancho_izq = max(dp(320), min(ancho * 0.42, dp(480)))
