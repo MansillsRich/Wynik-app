@@ -21,6 +21,7 @@ escucha salvo transiciones cortas de color al cambiar el resultado.
 from __future__ import annotations
 
 import math
+import weakref
 
 from kivy.animation import Animation
 from kivy.base import EventLoop
@@ -332,16 +333,29 @@ class Ocultable:
             padre = self.parent
             if padre is None:
                 return
-            self._padre_original = padre
+            self._padre_original = weakref.ref(padre)
             self._orden_original = list(padre.children)
+            ocultos = getattr(padre, "_hijos_ocultos", None)
+            if ocultos is None:
+                ocultos = {}
+                padre._hijos_ocultos = ocultos
+            # Mantener referencia fuerte desde el padre evita que el GC destruya widgets ocultos
+            # referenciados solo por WeakProxy (p. ej. `ids.panel_afinador`).
+            ocultos[id(self)] = self
             padre.remove_widget(self)
             return
-        padre = getattr(self, "_padre_original", None)
+        ref_padre = getattr(self, "_padre_original", None)
+        padre = ref_padre() if ref_padre is not None else None
         if padre is None or self.parent is not None:
             return
         orden = self._orden_original
         posicion = orden.index(self) if self in orden else 0
         indice = sum(1 for w in orden[:posicion] if w.parent is padre)
+        ocultos = getattr(padre, "_hijos_ocultos", None)
+        if ocultos is not None:
+            ocultos.pop(id(self), None)
+        self._padre_original = None
+        self._orden_original = None
         padre.add_widget(self, index=indice)
 
 
