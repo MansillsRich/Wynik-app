@@ -2,6 +2,7 @@
 Ubicación y escritura segura de los datos locales (ajustes y progreso).
 
 - Por defecto, la carpeta del proyecto (donde ya se guarda `historial_partituras.json`).
+- El ejecutable de Windows usa `%LOCALAPPDATA%/Wynik`.
 - `WYNIK_DATOS=<carpeta>` la cambia (pruebas, varias instalaciones).
 - En Android la aplicación llama a `configurar_directorio(app.user_data_dir)`.
 
@@ -11,6 +12,7 @@ a medias. Un archivo ilegible se trata como vacío y se informa por consola.
 
 import json
 import os
+import sys
 import tempfile
 from typing import Any, Optional
 
@@ -26,7 +28,15 @@ def configurar_directorio(ruta: Optional[str]) -> None:
 
 
 def directorio_datos() -> str:
-    return _directorio or os.environ.get("WYNIK_DATOS") or DIRECTORIO_RAIZ
+    ruta = _directorio or os.environ.get("WYNIK_DATOS")
+    if ruta:
+        return ruta
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/AppData/Local")
+        ruta = os.path.join(base, "Wynik")
+        os.makedirs(ruta, exist_ok=True)
+        return ruta
+    return DIRECTORIO_RAIZ
 
 
 def ruta_dato(nombre: str) -> str:
