@@ -26,11 +26,6 @@ import unicodedata
 
 from kivy.clock import Clock
 from kivy.core.audio import SoundLoader
-for _cls in getattr(SoundLoader, "_classes", []):
-    try:
-        _cls.extensions()
-    except Exception:
-        pass
 from kivy.lang import Builder
 from kivy.properties import (BooleanProperty, DictProperty, ListProperty, NumericProperty,
                              ObjectProperty, StringProperty)
@@ -80,7 +75,6 @@ KV_PATH = os.path.join(_VISTAS_DIR, "wynik.kv")
 KV_COMPONENTES = os.path.join(_VISTAS_DIR, "componentes.kv")
 ASSETS_DIR = os.path.join(_VISTAS_DIR, "assets")
 ICONO_APP_PATH = os.path.join(ASSETS_DIR, "wynik_isotipo.png")
-LOGO_BLANCO_PATH = os.path.join(ASSETS_DIR, "wynik_logo_blanco.png")
 # Profundidad de cada pantalla: decide el sentido de la transición (adelante / atrás).
 PROFUNDIDAD = {"menu": 0, "elegir_partitura": 1, "progreso": 1, "ajustes": 2,
                "ajustes_inicio": 2, "interprete": 3, "partitura_simple": 3}
@@ -166,13 +160,11 @@ class WynikApp(MDApp):
     resultados_notas = ListProperty([])              # nucleo.sesion.EstadoNota (valores)
     disposicion_partitura = ObjectProperty(None, allownone=True)  # nucleo.notacion.Disposicion
     nombre_partitura = StringProperty("(Sin partitura)")
-    resumen_partitura = StringProperty("")
     avisos_partitura = StringProperty("")
     historial_partituras = ListProperty([])
     ultima_partitura = StringProperty("")
     tempo_partitura = NumericProperty(120)
     texto_tempo = StringProperty("")
-    texto_instrumento = StringProperty("")
     texto_afinacion = StringProperty("")             # afinación de guitarra activa (breve)
     nombre_instrumento = StringProperty("Piano")
     pantalla_anterior = StringProperty("menu")
@@ -190,9 +182,7 @@ class WynikApp(MDApp):
     texto_estado = StringProperty("")
     texto_esperada = StringProperty("")
     texto_esperada_detalle = StringProperty("")
-    texto_detectada = StringProperty("Todavía no se ha oído ninguna nota.")
     texto_resultado = StringProperty("Pulsa «Empezar» cuando estés listo")
-    icono_resultado = StringProperty("microphone-outline")
     color_resultado = ListProperty(COLOR_NEUTRO)
     texto_guia = StringProperty("")
     modelo_guia = DictProperty({"tipo": "vacio", "mensaje": ""})
@@ -216,7 +206,6 @@ class WynikApp(MDApp):
     progreso_sesiones = NumericProperty(0)
     progreso_historial = ListProperty([])
     ruta_isotipo = StringProperty("")
-    ruta_logo_blanco = StringProperty("")
     microfono_disponible = BooleanProperty(False)
     texto_pie_inicio = StringProperty("Micrófono listo · La4 = 440 Hz")
     busqueda_partituras = StringProperty("")
@@ -264,7 +253,6 @@ class WynikApp(MDApp):
             self.ruta_isotipo = icono_ventana
         else:
             self.ruta_isotipo = ""
-        self.ruta_logo_blanco = LOGO_BLANCO_PATH if os.path.isfile(LOGO_BLANCO_PATH) else ""
         self.theme_cls.theme_style = "Light"
         self.theme_cls.primary_palette = "Teal"
         registrar_fuentes(self.theme_cls)
@@ -338,8 +326,10 @@ class WynikApp(MDApp):
         Window.bind(on_keyboard=self._tecla)
         from kivy.utils import platform
         if platform == "android":
+            Window.softinput_mode = "below_target"
             self._solicitar_permisos_android()
-        self._refrescar_lista_partituras(animar=False)
+        self._biblioteca_sucia = True
+        self._actualizar_textos_inicio()
         self._actualizar_textos_configuracion()
         self.refrescar_inicio()
         if self.mostrar_bienvenida:
@@ -421,6 +411,8 @@ class WynikApp(MDApp):
             except Exception:
                 pass
         self.root.current = screen_name
+        if screen_name == "elegir_partitura" and getattr(self, "_biblioteca_sucia", False):
+            self._refrescar_lista_partituras(animar=False)
 
     def _mensaje(self, texto: str):
         """Mensaje breve en pantalla (y en la consola). Si el aviso no se puede mostrar, el
@@ -588,14 +580,10 @@ class WynikApp(MDApp):
     def _actualizar_textos_configuracion(self):
         perfil = self._perfil()
         self.nombre_instrumento = perfil.nombre
-        texto = f"{perfil.nombre}: notas de {perfil.rango_texto}, una cada vez."
         self.texto_afinacion = ""
         if perfil.clave == "guitarra":
             from nucleo.instrumentos import NOMBRES_AFINACION
-            texto += f" Afinación: {NOMBRES_AFINACION[self.afinacion_guitarra]}."
             self.texto_afinacion = f"Afinación: {NOMBRES_AFINACION[self.afinacion_guitarra]} (se cambia en Ajustes)"
-        texto += " Validación con instrumento real pendiente."
-        self.texto_instrumento = texto
         tempo = self.tempo_partitura * self.factor_tempo
         self.texto_tempo = f"♩ = {tempo:.0f}  ({self.factor_tempo * 100:.0f} %)"
 
@@ -642,10 +630,6 @@ class WynikApp(MDApp):
         self.factor_tempo = round(min(max(self.factor_tempo + delta, FACTOR_TEMPO_MIN),
                                       FACTOR_TEMPO_MAX), 2)
         self._ajuste_cambiado()
-
-    def cambiar_bpm(self, delta: int):
-        """Compatibilidad: cambia el tempo en pasos de 5 negras por minuto."""
-        self.cambiar_factor_tempo(delta / max(self.tempo_partitura, 1.0))
 
     def cambiar_notacion(self, solfeo: bool):
         self.notacion_solfeo = bool(solfeo)
@@ -721,15 +705,6 @@ class WynikApp(MDApp):
         self.cambiar_vista_simple(not self.usar_vista_simple)
         if self.root and self.root.current in ("interprete", "partitura_simple"):
             self.root.current = "partitura_simple" if self.usar_vista_simple else "interprete"
-
-    def cambiar_escala_fuente(self, escala: float):
-        """Cambia la escala del tamaño de fuente en toda la aplicación."""
-        self.escala_fuente = float(escala)
-        from kivy.metrics import Metrics
-        Metrics.fontscale = self.escala_fuente
-        from .widgets import dibujo
-        dibujo._texturas.clear()
-        self._guardar_ajustes()
 
     # =========================================================================
     #  Micrófono y calibración
@@ -1167,7 +1142,6 @@ class WynikApp(MDApp):
 
     def _cargar_partitura(self, ruta: str, nombre: str = None, agregar: bool = False,
                           registrar_analitica: bool = True) -> bool:
-        from servicios.partitura_service import ataque_a_nota
         convencion = self._convenciones.get(ruta, "auto")
         try:
             partitura = cargar_partitura_estructurada(ruta, convencion_guitarra=convencion)
@@ -1278,10 +1252,6 @@ class WynikApp(MDApp):
             self.disposicion_partitura = None
         compases = max((e.compas or 0) for e in parte.eventos) if parte.eventos else 0
         acordes = sum(1 for a in linea if a.es_acorde)
-        resumen = f"{len(linea)} notas · {compases} compases · ♩ = {self.tempo_partitura:.0f} · parte «{parte.nombre}»"
-        if acordes:
-            resumen += f" · {acordes} acordes"
-        self.resumen_partitura = resumen
         datos = [("music-note-outline", f"{len(linea)} notas"), ("view-week-outline", f"{compases} compases"),
                  ("metronome", f"♩ = {self.tempo_partitura:.0f}"), ("account-music-outline", parte.nombre or "Parte 1")]
         if acordes:
@@ -1569,6 +1539,7 @@ class WynikApp(MDApp):
         }
 
     def _refrescar_lista_partituras(self, animar: bool = True):
+        self._biblioteca_sucia = False
         try:
             lista_widget = self.root.get_screen("elegir_partitura").ids.song_list
         except Exception:  # noqa: BLE001 - sin interfaz (simulaciones)
@@ -1903,10 +1874,6 @@ class WynikApp(MDApp):
         self._reiniciar_posicion_audio()
         self._cancelar_progreso_audio()
 
-    def adelantar_retroceder_audio(self, segundos: float):
-        if self.reproductor is not None and self.reproductor.admite_busqueda:
-            self.cambiar_posicion_audio(self.reproductor.posicion() + segundos)
-
     def cambiar_posicion_audio(self, nuevo_tiempo: float):
         """Solo con un reproductor que busca de verdad; si no, no hace nada (y la barra de la
         interfaz no se puede arrastrar)."""
@@ -2142,7 +2109,6 @@ class WynikApp(MDApp):
             self.detector = None
             self.texto_estado = "No se pudo abrir el micrófono"
             self.texto_resultado = "No se pudo abrir el micrófono"
-            self.icono_resultado = "microphone-off"
             self.color_resultado = COLOR_ERROR
             self.clave_resultado = "error"
             print(f"[Wynik] {error}")
@@ -2255,9 +2221,7 @@ class WynikApp(MDApp):
         self.indice_actual = 0
         self._posicion_anterior = None
         self.progreso = 0
-        self.texto_detectada = "Todavía no se ha oído ninguna nota."
         self.texto_resultado = "Pulsa «Empezar» cuando estés listo"
-        self.icono_resultado = "microphone-outline"
         self.color_resultado = COLOR_NEUTRO
         self.clave_resultado = "neutro"
         self.nota_detectada = ""
@@ -2312,28 +2276,21 @@ class WynikApp(MDApp):
             return
         if evento.tipo is TipoEvento.NOTA:
             nombre = nombre_para_mostrar(evento.nombre, self.notacion_solfeo)
-            self.texto_detectada = (f"Oído: {nombre} · {evento.cents:+.0f} cents · "
-                                    f"confianza {evento.confianza * 100:.0f} %")
             self.nota_detectada = nombre
             self.cents_detectados = float(evento.cents)
             self.texto_aviso = ""
             if not procesado.cambios:
-                self.texto_detectada += " (fuera de tiempo: no cuenta)"
                 self.texto_aviso = f"{nombre} fuera de tiempo: no cuenta."
             if self.instrumento == "piano":
                 self._marcar_detectada_en_teclado(evento.midi_entero)
         elif evento.tipo is TipoEvento.FUERA_DE_RANGO:
             nombre = nombre_para_mostrar(evento.nombre, self.notacion_solfeo)
-            self.texto_detectada = (f"Oído: {nombre}, fuera del rango del {self._perfil().nombre.lower()} "
-                                    f"({self._perfil().rango_texto})")
             self.nota_detectada = nombre
             self.cents_detectados = None
             self.texto_aviso = f"{nombre} está fuera del rango del {self._perfil().nombre.lower()}."
         elif evento.tipo is TipoEvento.SENAL_DEBIL:
-            self.texto_detectada = "Señal muy débil: toca más fuerte o acércate al micrófono."
-            self.texto_aviso = self.texto_detectada
+            self.texto_aviso = "Señal muy débil: toca más fuerte o acércate al micrófono."
         else:
-            self.texto_detectada = "Sonido sin altura clara (ruido o golpe): no se evalúa."
             self.texto_aviso = "Sonido sin altura clara: no se evalúa."
 
     def _aplicar_cambio(self, cambio):
@@ -2351,11 +2308,11 @@ class WynikApp(MDApp):
         esperada = self._texto_esperada_nota(indice)
         estado = resultado.estado
         if estado is EstadoNota.CORRECTA:
-            texto, icono, color = f"✓ {esperada}: correcta", "check-circle", COLOR_CORRECTO
+            texto, color = f"✓ {esperada}: correcta", COLOR_CORRECTO
             clave = "correcta"
         elif estado is EstadoNota.DESAFINADA:
             texto = f"≈ {esperada}: correcta pero desafinada ({resultado.cents:+.0f} cents)"
-            icono, color, clave = "check-circle-outline", COLOR_DESAFINADO, "desafinada"
+            color, clave = COLOR_DESAFINADO, "desafinada"
         elif estado in (EstadoNota.NOTA_INCORRECTA, EstadoNota.OCTAVA_INCORRECTA):
             nota_actual = self.notas_partitura[indice]
             alturas_esp = nota_actual.get("alturas_midi") or ()
@@ -2370,17 +2327,16 @@ class WynikApp(MDApp):
             else:
                 tocada = nombre_para_mostrar(resultado.evento.nombre, self.notacion_solfeo) if resultado.evento else "?"
             motivo = "octava incorrecta" if estado is EstadoNota.OCTAVA_INCORRECTA else "nota equivocada"
-            texto, icono, color = f"✗ {motivo}: tocaste {tocada}, se esperaba {esperada}", "close-circle", COLOR_ERROR
+            texto, color = f"✗ {motivo}: tocaste {tocada}, se esperaba {esperada}", COLOR_ERROR
             clave = "error"
         elif estado is EstadoNota.SIN_EVALUAR:
-            texto, icono, color = "Acorde: solo referencia, no se evalúa", "music-note", COLOR_NEUTRO
+            texto, color = "Acorde: solo referencia, no se evalúa", COLOR_NEUTRO
             clave = "sin_evaluar"
         else:
             texto = f"{describir_estado(estado)}: {esperada}"
-            icono = "help-circle-outline" if estado is not EstadoNota.OMITIDA else "minus-circle-outline"
             color = COLOR_ERROR if estado is EstadoNota.FUERA_DE_RANGO else COLOR_NEUTRO
             clave = "fuera_de_rango" if estado is EstadoNota.FUERA_DE_RANGO else "omitida"
-        self.texto_resultado, self.icono_resultado, self.color_resultado = texto, icono, color
+        self.texto_resultado, self.color_resultado = texto, color
         self.clave_resultado = clave
         self._actualizar_progreso_texto()
         self._reaccionar_practica(es_acierto=(estado is EstadoNota.CORRECTA))
@@ -2425,16 +2381,13 @@ class WynikApp(MDApp):
         self.texto_boton_principal, self.icono_boton_principal = boton, icono
         if estado == "cuenta":
             self.texto_resultado = f"Empieza en {cuenta}…"
-            self.icono_resultado = "timer-sand"
             self.color_resultado = COLOR_NEUTRO
             self.clave_resultado = "cuenta"
         elif estado == "escuchando" and self.texto_resultado.startswith("Empieza en"):
             self.texto_resultado = "¡Ahora!"
-            self.icono_resultado = "microphone"
             self.clave_resultado = "escuchando"
         elif estado == "calibrando":
             self.texto_resultado = "Midiendo el ruido de fondo (1 s)"
-            self.icono_resultado = "waveform"
             self.clave_resultado = "cuenta"
 
     def _terminar(self):
@@ -2451,8 +2404,6 @@ class WynikApp(MDApp):
         omitidas = (estados.get("omitida", 0) + estados.get("senal_insuficiente", 0)
                     + estados.get("baja_confianza", 0) + estados.get("fuera_de_rango", 0))
         self.texto_resultado = f"Terminado: {aciertos} de {total} ({100 * aciertos / total:.0f} %)"
-        self.texto_detectada = f"Errores de nota u octava: {errores} · sin tocar o sin señal: {omitidas}"
-        self.icono_resultado = "flag-checkered"
         self.color_resultado = COLOR_CORRECTO if aciertos == total else COLOR_NEUTRO
         self.clave_resultado = "terminada"
         self._aplicar_estado("terminada")

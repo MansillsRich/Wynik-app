@@ -154,7 +154,8 @@ def _abrir_selector_android(callback_ruta_seleccionada: Callable[[Optional[str]]
                         except Exception as e_cursor:  # noqa: BLE001
                             print(f"[Wynik] Error obteniendo nombre del archivo: {e_cursor}")
 
-                        # Asegurar extension admitida (.musicxml, .xml o .mxl)
+                        # Sanitizar y asegurar extensión admitida (.musicxml, .xml o .mxl)
+                        nombre_archivo = os.path.basename(nombre_archivo) or "partitura_importada.mxl"
                         extensiones_validas = (".musicxml", ".xml", ".mxl")
                         if not any(nombre_archivo.lower().endswith(ext) for ext in extensiones_validas):
                             nombre_archivo = f"{nombre_archivo}.mxl"

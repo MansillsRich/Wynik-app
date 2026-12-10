@@ -114,12 +114,6 @@ def _buscar_musicxml_generados(carpeta_salida: str) -> list[str]:
     return [ruta for prio, _, ruta in encontrados if prio == prioridad_principal]
 
 
-def _buscar_musicxml_generado(carpeta_salida: str) -> Optional[str]:
-    """Busca el archivo MusicXML (.mxl, .musicxml, .xml) generado por Audiveris."""
-    archivos = _buscar_musicxml_generados(carpeta_salida)
-    return archivos[0] if archivos else None
-
-
 def _leer_xml_musicxml(ruta: str) -> ET.Element:
     """Lee el árbol XML principal de un archivo `.mxl`, `.musicxml` o `.xml`."""
     if ruta.lower().endswith(".mxl"):

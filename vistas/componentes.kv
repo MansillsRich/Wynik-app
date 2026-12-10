@@ -70,24 +70,6 @@
     height: max(dp(T.ALTO_BOTON) * app.escala_fuente, self.texture_size[1] + dp(16))
     text_size: (None, None) if self.ajustar else (max(1, self.width - 2 * self.relleno_x), None)
     opacity: 0.45 if self.disabled else 1
-    canvas.before:
-        Color:
-            rgba: self.fondo
-        RoundedRectangle:
-            pos: self.pos
-            size: self.size
-            radius: [min(self.height / 2, dp(16))]
-        Color:
-            rgba: self.tinta[:3] + [0.14 * self.capa]
-        RoundedRectangle:
-            pos: self.pos
-            size: self.size
-            radius: [min(self.height / 2, dp(16))]
-        Color:
-            rgba: self.borde
-        Line:
-            rounded_rectangle: (self.x, self.y, max(2, self.width), max(2, self.height), max(1, min(self.height / 2 - 1, dp(16))))
-            width: dp(1)
 
 <BotonAjustado@Boton>:
     ajustar: True
@@ -106,52 +88,11 @@
     color: self.tinta
     disabled_color: self.tinta
     opacity: 0.35 if self.disabled else 1
-    canvas.before:
-        Color:
-            rgba: self.fondo
-        Ellipse:
-            pos: self.pos
-            size: self.size
-        Color:
-            rgba: self.tinta[:3] + [0.12 * self.capa]
-        Ellipse:
-            pos: self.pos
-            size: self.size
-        Color:
-            rgba: self.borde
-        Line:
-            ellipse: (self.x + 0.5, self.y + 0.5, self.width - 1, self.height - 1)
-            width: dp(1)
 
 # ---------------------------------------------------------------------------- superficies
 <Superficie>:
-    canvas.before:
-        Color:
-            rgba: T.SOMBRA if self.sombra else (0, 0, 0, 0)
-        RoundedRectangle:
-            pos: self.x, self.y - dp(3)
-            size: self.size
-            radius: [self.radio + dp(1)]
-        Color:
-            rgba: self.fondo
-        RoundedRectangle:
-            pos: self.pos
-            size: self.size
-            radius: [self.radio]
-        Color:
-            rgba: self.borde
-        Line:
-            rounded_rectangle: (self.x, self.y, max(2, self.width), max(2, self.height), max(1, min(self.radio, self.height / 2 - 1, self.width / 2 - 1)))
-            width: dp(1)
 
 <TarjetaPulsable>:
-    canvas.after:
-        Color:
-            rgba: T.TINTA[:3] + (0.06 * self.capa,)
-        RoundedRectangle:
-            pos: self.pos
-            size: self.size
-            radius: [self.radio]
 
 <Tarjeta@Superficie>:
     orientation: "vertical"
@@ -214,24 +155,6 @@
     spacing: dp(4)
     opacity: 1 if self.habilitada else 0.45
     disabled: not self.habilitada
-    canvas.before:
-        Color:
-            rgba: mezcla(T.SUPERFICIE, T.PRIMARIO_SUAVE, self.t_activa)
-        RoundedRectangle:
-            pos: self.pos
-            size: self.size
-            radius: [dp(14)]
-        Color:
-            rgba: T.TINTA[:3] + (0.06 * self.capa,)
-        RoundedRectangle:
-            pos: self.pos
-            size: self.size
-            radius: [dp(14)]
-        Color:
-            rgba: mezcla(T.BORDE, T.PRIMARIO, self.t_activa)
-        Line:
-            rounded_rectangle: (self.x, self.y, max(2, self.width), max(2, self.height), max(1, min(dp(14), self.height / 2 - 1)))
-            width: dp(1) + dp(0.7) * self.t_activa
     canvas.after:
         Color:
             rgba: T.PRIMARIO[:3] + (self.t_activa,)
@@ -393,24 +316,6 @@
         Line:
             points: [self.x, self.top, self.right, self.top]
             width: dp(1)
-
-<Mosaico@TarjetaPulsable>:
-    icono: ""
-    texto: ""
-    detalle: ""
-    orientation: "vertical"
-    padding: dp(16)
-    spacing: dp(10)
-    IconoCirculo:
-        icono: root.icono
-    Etiqueta:
-        text: root.texto
-        font_name: T.FUENTE_ROTULO
-        font_size: sp(T.T_SUBTITULO)
-    Secundario:
-        text: root.detalle
-        lineas: 2
-        visible: bool(root.detalle)
 
 <FilaPartitura>:
     orientation: "horizontal"

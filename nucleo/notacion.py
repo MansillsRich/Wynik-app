@@ -14,13 +14,14 @@ Unidades y ejes
 
 Qué se dibuja (y qué no)
 - Pentagramas, claves (y sus cambios), armadura, indicación de compás, barras de compás,
-  cabezas llenas o huecas, plicas, corchetes (banderas), puntillos, silencios, ligaduras de
-  unión, líneas adicionales y alteraciones (♯ ♭ ♮) según la armadura y el compás.
+  cabezas llenas o huecas, plicas, corchetes (banderas) y barras de agrupación para corcheas
+  y figuras menores, puntillos, silencios, ligaduras de unión y de expresión, líneas
+  adicionales y alteraciones (♯ ♭ ♮) según la armadura y el compás.
 - Las notas se alinean verticalmente por instante entre pentagramas (las dos manos del piano).
-- No se dibujan: notas de adorno, barras de corchea (se usan banderas), tresillos y otros
-  grupos irregulares, ligaduras de expresión, matices, repeticiones ni cambios de compás
-  irregulares (se dibujan, pero el espaciado no los distingue). Lo que el archivo no declara no
-  se inventa: sin clave declarada se usa sol y se anota en `Disposicion.avisos`.
+- No se dibujan: notas de adorno, tresillos y otros grupos irregulares, matices,
+  repeticiones ni cambios de compás irregulares (se dibujan, pero el espaciado no los
+  distingue). Lo que el archivo no declara no se inventa: sin clave declarada se usa sol y
+  se anota en `Disposicion.avisos`.
 
 Solo usa la biblioteca estándar.
 """
@@ -69,6 +70,7 @@ class Elemento:
     - `cabeza`: centro (x, y); `relleno`; `inicio` (instante) y `pentagrama`.
     - `plica`: de (x, y) a (x, y2).
     - `corchete`: nace en (x, y), `n` banderas, `direccion` +1 (plica hacia arriba) o −1.
+    - `barra_corchea`: barra de agrupación de (x, y) a (x2, y2), nivel `n`, `direccion` +1 o −1.
     - `puntillo`: centro (x, y).
     - `alteracion`: texto '♯', '♭', '♮', '♯♯' o '♭♭' centrado en (x, y).
     - `silencio`: texto = figura, centro (x, y).
@@ -107,12 +109,14 @@ class Disposicion:
 
     @property
     def y_max(self) -> float:
-        return max([e.y for e in self.elementos] + [e.y2 for e in self.elementos if e.tipo in ("plica", "barra_compas")]
+        return max([e.y for e in self.elementos] + [e.y2 for e in self.elementos
+                                                    if e.tipo in ("plica", "barra_compas", "barra_corchea")]
                    + [2.0])
 
     @property
     def y_min(self) -> float:
-        return min([e.y for e in self.elementos] + [e.y2 for e in self.elementos if e.tipo in ("plica", "barra_compas")]
+        return min([e.y for e in self.elementos] + [e.y2 for e in self.elementos
+                                                    if e.tipo in ("plica", "barra_compas", "barra_corchea")]
                    + [self.y_central(self.pentagramas) - 2.0])
 
     def visibles(self, x_desde: float, x_hasta: float) -> List[Elemento]:
@@ -176,8 +180,6 @@ def posiciones_de_armadura(quintas: int, clave: Clave) -> List[int]:
     posiciones = list(tabla["s" if quintas > 0 else "b"][:min(abs(quintas), 7)])
     if clave.signo == "C":  # do: la de sol, un sexto más abajo (se mantiene en el pentagrama)
         posiciones = [p - 6 if p + 6 > 5 else p + 1 for p in posiciones]
-    if clave.signo == "G" and clave.cambio_octava:
-        pass  # las alteraciones de la armadura se dibujan igual con 8va
     return posiciones
 
 
@@ -220,6 +222,20 @@ class _Colocado:
     cabezas: List[_Cabeza]
     direccion: int = 1
     dx: float = 0.0
+
+
+@dataclass(frozen=True)
+class _PlicaPendiente:
+    x: float
+    y0: float
+    posiciones: Tuple[int, ...]
+    banderas: int
+    direccion: int
+    t: float
+    pentagrama: int
+    voz: str
+    compas: float
+    pulso: int
 
 
 def _ancho_de_espaciado(duracion: float) -> float:
@@ -301,12 +317,30 @@ def disponer(parte: Parte) -> Disposicion:
 
     memoria: Dict[int, Dict[Tuple[str, int], int]] = {}
     compas_de_memoria: Dict[int, float] = {}
-    notas_ligables: Dict[Tuple[int, str, float], Tuple[float, float, float, int]] = {}
     ligaduras_abiertas: Dict[Tuple[int, str, float], Tuple[float, float, int]] = {}
+    anclas_slur: Dict[Tuple[int, str, float], Tuple[float, float, float, int]] = {}
+    secuencias_voz: Dict[Tuple[int, str], List[Optional[_PlicaPendiente]]] = {}
+    voces_por_pentagrama: Dict[int, List[str]] = {}
+    for e in eventos:
+        voces_por_pentagrama.setdefault(e.pentagrama, [])
+        if e.voz not in voces_por_pentagrama[e.pentagrama]:
+            voces_por_pentagrama[e.pentagrama].append(e.voz)
+    voces_ordenadas: Dict[int, List[str]] = {p: sorted(vs) for p, vs in voces_por_pentagrama.items()}
 
     def inicio_del_compas(t: float) -> float:
         anteriores = [i for i in inicios_compas if i <= t + 1e-9]
         return max(anteriores) if anteriores else 0.0
+
+    def duracion_pulso_en(t: float) -> float:
+        vigente = None
+        for c in parte.compases:
+            if c.inicio_negras <= t + 1e-9:
+                vigente = c
+        if vigente is None:
+            return 1.0
+        if vigente.denominador == 8 and vigente.numerador in (6, 9, 12):
+            return 1.5
+        return 4.0 / max(1, vigente.denominador)
 
     for t in todos:
         siguiente_t = siguientes[t]
@@ -373,15 +407,10 @@ def disponer(parte: Parte) -> Disposicion:
             colocados.append(_Colocado(e, figura, puntillos, cabezas))
 
         # direcciones de plica y desplazamiento de segundas
-        voces_por_pentagrama: Dict[int, List[str]] = {}
-        for e in eventos:
-            voces_por_pentagrama.setdefault(e.pentagrama, [])
-            if e.voz not in voces_por_pentagrama[e.pentagrama]:
-                voces_por_pentagrama[e.pentagrama].append(e.voz)
         for cab in colocados:
             if not cab.cabezas:
                 continue
-            voces = sorted(voces_por_pentagrama.get(cab.evento.pentagrama, []))
+            voces = voces_ordenadas.get(cab.evento.pentagrama, [])
             if len(voces) > 1:
                 cab.direccion = 1 if voces.index(cab.evento.voz) % 2 == 0 else -1
             else:
@@ -410,15 +439,19 @@ def disponer(parte: Parte) -> Disposicion:
         _separar_voces(colocados)
 
         mayor_ancho_post = 0.0
+        pulso_t = int(math.floor((t - mem_compas + 1e-6) / duracion_pulso_en(t)))
         for cab in colocados:
-            _emitir(disp, cab, x_cabeza + cab.dx, t, ligaduras_abiertas, clave(cab.evento.pentagrama, t), parte)
+            pendiente = _emitir(disp, cab, x_cabeza + cab.dx, t, ligaduras_abiertas,
+                                clave(cab.evento.pentagrama, t), voces_ordenadas, mem_compas, pulso_t,
+                                anclas_slur)
+            secuencias_voz.setdefault((cab.evento.pentagrama, cab.evento.voz), []).append(pendiente)
             extra = cab.puntillos * 0.9 + (ANCHO_CABEZA if any(h.desplazada for h in cab.cabezas) else 0)
             mayor_ancho_post = max(mayor_ancho_post, extra + cab.dx)
         duracion = ((siguiente_t - t) if siguiente_t is not None else (fin_total - t))
-        if siguiente_t is not None and siguiente_t in barras and siguiente_t not in instantes:
-            duracion = siguiente_t - t
         x = x_cabeza + max(_ancho_de_espaciado(duracion), 1.8 + mayor_ancho_post)
 
+    _emitir_barras_agrupacion(disp, secuencias_voz, voces_ordenadas)
+    _emitir_ligaduras_expresion(disp, parte, anclas_slur)
     # ligaduras que quedaron abiertas hasta el final: no se dibujan (no hay destino)
     disp.ancho = x + 1.0
     return disp
@@ -449,13 +482,14 @@ def _separar_voces(colocados: List[_Colocado]) -> None:
 
 
 def _emitir(disp: Disposicion, cab: _Colocado, x: float, t: float, abiertas, clave: Clave,
-            parte: Parte) -> None:
+            voces_ordenadas: Dict[int, List[str]], compas: float, pulso: int,
+            anclas_slur: Dict[Tuple[int, str, float], Tuple[float, float, float, int]]) -> Optional[_PlicaPendiente]:
     e = cab.evento
     y0 = disp.y_central(e.pentagrama)
     figura = cab.figura
     if not cab.cabezas:  # silencio
         desplazamiento = 0.0
-        voces = sorted({o.voz for o in parte.eventos if o.pentagrama == e.pentagrama})
+        voces = voces_ordenadas.get(e.pentagrama, [])
         if len(voces) > 1:
             desplazamiento = 2.0 if voces.index(e.voz) % 2 == 0 else -2.0
         disp.elementos.append(Elemento("silencio", x, y0 + desplazamiento, texto=figura, inicio=t,
@@ -463,10 +497,10 @@ def _emitir(disp: Disposicion, cab: _Colocado, x: float, t: float, abiertas, cla
         for k in range(cab.puntillos):
             disp.elementos.append(Elemento("puntillo", x + 1.1 + 0.7 * k, y0 + desplazamiento + 0.5, inicio=t,
                                            pentagrama=e.pentagrama))
-        return
+        return None
     _, con_plica, banderas = _FIGURAS[figura]
     relleno = figura not in ("whole", "half", "breve")
-    posiciones = [h.pos for h in cab.cabezas]
+    posiciones = tuple(h.pos for h in cab.cabezas)
     lineas: Set[int] = set()
     for h in cab.cabezas:
         if h.pos >= 6:
@@ -491,20 +525,18 @@ def _emitir(disp: Disposicion, cab: _Colocado, x: float, t: float, abiertas, cla
             pos_punto = h.pos if h.pos % 2 else h.pos + 1  # el punto va en un espacio, no en una línea
             disp.elementos.append(Elemento("puntillo", xh + ANCHO_CABEZA / 2 + 0.6 + 0.7 * k,
                                            y0 + pos_punto / 2.0, inicio=t, pentagrama=e.pentagrama))
+    pendiente: Optional[_PlicaPendiente] = None
     if con_plica:
-        if cab.direccion > 0:
-            xp = x + ANCHO_CABEZA / 2 - 0.05
-            y_base = y0 + min(posiciones) / 2.0
-            y_fin = y0 + max(max(posiciones) / 2.0 + LARGO_PLICA, 0.0)
-        else:
-            xp = x - ANCHO_CABEZA / 2 + 0.05
-            y_base = y0 + max(posiciones) / 2.0
-            y_fin = y0 + min(min(posiciones) / 2.0 - LARGO_PLICA, 0.0)
-        disp.elementos.append(Elemento("plica", xp, y_base, y2=y_fin, inicio=t, pentagrama=e.pentagrama,
-                                       direccion=cab.direccion))
         if banderas:
-            disp.elementos.append(Elemento("corchete", xp, y_fin, n=banderas, direccion=cab.direccion,
-                                           inicio=t, pentagrama=e.pentagrama))
+            pendiente = _PlicaPendiente(x, y0, posiciones, banderas, cab.direccion, t,
+                                        e.pentagrama, e.voz, compas, pulso)
+        else:
+            xp, y_base, y_fin = _geometria_plica(x, y0, posiciones, cab.direccion)
+            disp.elementos.append(Elemento("plica", xp, y_base, y2=y_fin, inicio=t, pentagrama=e.pentagrama,
+                                           direccion=cab.direccion))
+    anclas_slur[(e.pentagrama, e.voz, round(t, 6))] = (
+        x, y0 + min(posiciones) / 2.0, y0 + max(posiciones) / 2.0, cab.direccion
+    )
     # ligaduras de unión: se abren en la nota que empieza y se cierran en la siguiente igual
     for h in cab.cabezas:
         clave_lig = (e.pentagrama, e.voz, float(h.nota.midi))
@@ -517,15 +549,133 @@ def _emitir(disp: Disposicion, cab: _Colocado, x: float, t: float, abiertas, cla
                                            pentagrama=e.pentagrama))
         if h.nota.ligadura in (Ligadura.INICIO, Ligadura.CONTINUACION):
             abiertas[clave_lig] = (xh, yh, -cab.direccion)
+    return pendiente
+
+
+def _geometria_plica(x: float, y0: float, posiciones: Tuple[int, ...], direccion: int) -> Tuple[float, float, float]:
+    if direccion > 0:
+        xp = x + ANCHO_CABEZA / 2 - 0.05
+        y_base = y0 + min(posiciones) / 2.0
+        y_fin = y0 + max(max(posiciones) / 2.0 + LARGO_PLICA, 0.0)
+    else:
+        xp = x - ANCHO_CABEZA / 2 + 0.05
+        y_base = y0 + max(posiciones) / 2.0
+        y_fin = y0 + min(min(posiciones) / 2.0 - LARGO_PLICA, 0.0)
+    return xp, y_base, y_fin
+
+
+def _emitir_barras_agrupacion(disp: Disposicion,
+                              secuencias_voz: Dict[Tuple[int, str], List[Optional[_PlicaPendiente]]],
+                              voces_ordenadas: Dict[int, List[str]]) -> None:
+    """Agrupa corcheas y figuras menores consecutivas dentro del mismo compás y pulso."""
+    for (_pentagrama, _voz), secuencia in secuencias_voz.items():
+        grupos: List[List[_PlicaPendiente]] = []
+        actual: List[_PlicaPendiente] = []
+        for item in secuencia:
+            if item is None:
+                if actual:
+                    grupos.append(actual)
+                    actual = []
+                continue
+            if actual and (abs(item.compas - actual[-1].compas) > 1e-6 or item.pulso != actual[-1].pulso):
+                grupos.append(actual)
+                actual = []
+            actual.append(item)
+        if actual:
+            grupos.append(actual)
+
+        for grupo in grupos:
+            if len(grupo) == 1:
+                n = grupo[0]
+                xp, y_base, y_fin = _geometria_plica(n.x, n.y0, n.posiciones, n.direccion)
+                disp.elementos.append(Elemento("plica", xp, y_base, y2=y_fin, inicio=n.t,
+                                               pentagrama=n.pentagrama, direccion=n.direccion))
+                disp.elementos.append(Elemento("corchete", xp, y_fin, n=n.banderas, direccion=n.direccion,
+                                               inicio=n.t, pentagrama=n.pentagrama))
+                continue
+
+            voces = voces_ordenadas.get(grupo[0].pentagrama, [])
+            if len(voces) > 1:
+                dir_grupo = 1 if voces.index(grupo[0].voz) % 2 == 0 else -1
+            else:
+                extremo = max((p for n in grupo for p in n.posiciones), key=abs)
+                dir_grupo = 1 if extremo < 0 else -1
+
+            geoms = [_geometria_plica(n.x, n.y0, n.posiciones, dir_grupo) for n in grupo]
+            x0, x1 = geoms[0][0], geoms[-1][0]
+            pendiente = 0.0
+            if x1 > x0 + 1e-6:
+                pendiente = max(-0.25, min(0.25, (geoms[-1][2] - geoms[0][2]) / (x1 - x0)))
+
+            # Anclar la recta de la barra de modo que toda plica alcance al menos su y_fin
+            y_b0 = geoms[0][2]
+            if dir_grupo > 0:
+                desfase = max(g[2] - (y_b0 + pendiente * (g[0] - x0)) for g in geoms)
+            else:
+                desfase = min(g[2] - (y_b0 + pendiente * (g[0] - x0)) for g in geoms)
+            y_b0 += desfase
+
+            def y_en(xp: float) -> float:
+                return y_b0 + pendiente * (xp - x0)
+
+            for n, (xp, y_base, _) in zip(grupo, geoms):
+                disp.elementos.append(Elemento("plica", xp, y_base, y2=y_en(xp), inicio=n.t,
+                                               pentagrama=n.pentagrama, direccion=dir_grupo))
+
+            disp.elementos.append(Elemento("barra_corchea", x0, y_en(x0), x2=x1, y2=y_en(x1), n=1,
+                                           direccion=dir_grupo, inicio=grupo[0].t,
+                                           pentagrama=grupo[0].pentagrama))
+
+            max_banderas = max(n.banderas for n in grupo)
+            for nivel in range(2, max_banderas + 1):
+                dy = -dir_grupo * (nivel - 1) * 0.55
+                i = 0
+                while i < len(grupo):
+                    if grupo[i].banderas < nivel:
+                        i += 1
+                        continue
+                    j = i
+                    while j + 1 < len(grupo) and grupo[j + 1].banderas >= nivel:
+                        j += 1
+                    xa = geoms[i][0]
+                    if j > i:
+                        xb = geoms[j][0]
+                    else:
+                        xb = xa + (0.9 if i == 0 else -0.9)
+                    disp.elementos.append(Elemento("barra_corchea", xa, y_en(xa) + dy, x2=xb, y2=y_en(xb) + dy,
+                                                   n=nivel, direccion=dir_grupo, inicio=grupo[i].t,
+                                                   pentagrama=grupo[i].pentagrama))
+                    i = j + 1
+
+
+def _emitir_ligaduras_expresion(disp: Disposicion, parte: Parte,
+                                anclas_slur: Dict[Tuple[int, str, float], Tuple[float, float, float, int]]) -> None:
+    """Emite arcos de ligadura de expresión entre las notas de inicio y fin declaradas."""
+    for lig in parte.ligaduras_expresion:
+        clave_ini = (lig.pentagrama, lig.voz, round(lig.inicio_negras, 6))
+        clave_fin = (lig.pentagrama, lig.voz, round(lig.fin_negras, 6))
+        ancla_ini = anclas_slur.get(clave_ini)
+        ancla_fin = anclas_slur.get(clave_fin)
+        if ancla_ini is None or ancla_fin is None:
+            continue
+        x1, y_min1, y_max1, dir1 = ancla_ini
+        x2, y_min2, y_max2, _ = ancla_fin
+        if x2 <= x1:
+            continue
+        dir_slur = -dir1 if dir1 else 1
+        y1 = (y_max1 if dir_slur > 0 else y_min1) + dir_slur * 0.65
+        y2 = (y_max2 if dir_slur > 0 else y_min2) + dir_slur * 0.65
+        disp.elementos.append(Elemento("ligadura", x1, y1, x2=x2, y2=y2, direccion=dir_slur,
+                                       inicio=round(lig.fin_negras, 6), pentagrama=lig.pentagrama))
 
 
 def altura_total(disp: Disposicion, x_desde: float, x_hasta: float) -> Tuple[float, float]:
     """(y_max, y_min) de lo que se dibuja entre x_desde y x_hasta, incluidos los pentagramas."""
     visibles = disp.visibles(x_desde, x_hasta)
     arriba = [2.0] + [e.y for e in visibles if e.tipo not in ("barra_compas",)] \
-        + [e.y2 for e in visibles if e.tipo == "plica"]
+        + [e.y2 for e in visibles if e.tipo in ("plica", "barra_corchea")]
     abajo = [disp.y_central(disp.pentagramas) - 2.0] + [e.y for e in visibles if e.tipo not in ("barra_compas",)] \
-        + [e.y2 for e in visibles if e.tipo == "plica"]
+        + [e.y2 for e in visibles if e.tipo in ("plica", "barra_corchea")]
     return max(arriba), min(abajo)
 
 

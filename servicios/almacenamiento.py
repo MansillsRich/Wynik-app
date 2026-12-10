@@ -52,16 +52,25 @@ def leer_json(nombre: str, por_defecto: Any) -> Any:
         return por_defecto
 
 
-def escribir_json(nombre: str, datos: Any) -> bool:
+def escribir_json(nombre: str, datos: Any, indent: int | None = 2) -> bool:
     ruta = ruta_dato(nombre)
     directorio = os.path.dirname(ruta)
+    temporal = None
     try:
         os.makedirs(directorio, exist_ok=True)
         descriptor, temporal = tempfile.mkstemp(prefix=".wynik_", suffix=".json", dir=directorio)
         with os.fdopen(descriptor, "w", encoding="utf-8") as archivo:
-            json.dump(datos, archivo, ensure_ascii=False, indent=2)
+            separadores = (",", ":") if indent is None else None
+            json.dump(datos, archivo, ensure_ascii=False, indent=indent, separators=separadores)
         os.replace(temporal, ruta)
+        temporal = None
         return True
     except OSError as error:
         print(f"[Wynik] No se pudo guardar {nombre}: {error}")
         return False
+    finally:
+        if temporal and os.path.exists(temporal):
+            try:
+                os.remove(temporal)
+            except OSError:
+                pass

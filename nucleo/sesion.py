@@ -212,7 +212,6 @@ class SesionDePractica:
         self._errores_recientes: List[float] = []
         self.ultimo_evento: Optional[EventoInterpretacion] = None
         self.ultima_comparacion: Optional[ResultadoAltura] = None
-        self.eventos_de_acorde: List[EventoInterpretacion] = []
         self._ignorar_hasta = float("-inf")
         # La ventana inicial ampliada y la alineación se aplican a la primera nota que se evalúa.
         self._primera = 0

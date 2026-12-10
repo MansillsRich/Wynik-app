@@ -310,8 +310,9 @@ class CapturaAndroid(CapturaBase):
             try:
                 leidos = record.read(buffer_bytes, 0, tam_bytes)
                 if leidos > 0:
-                    i16 = np.frombuffer(buffer_bytes[:leidos], dtype=np.int16)
-                    f32 = i16.astype(np.float32) / 32768.0
+                    i16 = np.frombuffer(memoryview(buffer_bytes)[:leidos], dtype=np.int16)
+                    f32 = i16.astype(np.float32)
+                    f32 *= (1.0 / 32768.0)
                     self._callback(f32, len(f32), None, None)
                 elif leidos < 0:
                     self.estadisticas.errores.append(f"Lectura Android error ({leidos})")

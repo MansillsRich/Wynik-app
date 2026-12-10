@@ -2,7 +2,7 @@
 Módulo de servicios de Wynik: procesamiento musical, audio, captura y persistencia.
 Todas las funciones que no hacen uso de Kivy ni KivyMD residen en esta capa de servicios.
 
-Los nombres se importan bajo demanda (PEP 562): `from servicios import nota_coincide` no
+Los nombres se importan bajo demanda (PEP 562): `from servicios import nombre_para_mostrar` no
 carga numpy ni el análisis de audio; sounddevice solo se importa al abrir el micrófono.
 Así, los componentes musicales se pueden usar sin las dependencias de escritorio.
 """
@@ -18,19 +18,14 @@ _ORIGEN = {
     "generar_guia": "audio_service",
     "formatear_tiempo": "audio_service",
     "duracion_wav": "audio_service",
-    "DetectorDeNotas": "detector_service",
-    "MicrofonoNoDisponibleError": "detector_service",
-    "frecuencia_a_nota": "detector_service",
+    "MicrofonoNoDisponibleError": "practica_service",
     "cargar_historial": "historial_service",
     "guardar_historial": "historial_service",
     "agregar_al_historial": "historial_service",
     "eliminar_del_historial": "historial_service",
     "detalle_de_entrada": "historial_service",
     "HISTORIAL_PATH_DEFAULT": "historial_service",
-    "paso_diatonico": "notacion_service",
-    "PASO_B4": "notacion_service",
     "nombre_para_mostrar": "notacion_service",
-    "nota_coincide": "notacion_service",
     "ControladorPractica": "practica_service",
     "OpcionesPractica": "practica_service",
     "AjustesPractica": "ajustes_service",

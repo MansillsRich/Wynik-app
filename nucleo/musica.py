@@ -490,6 +490,16 @@ class Compas:
 
 
 @dataclass(frozen=True)
+class LigaduraExpresion:
+    """Ligadura de expresión (slur) entre dos instantes de un pentagrama y voz."""
+
+    pentagrama: int
+    voz: str
+    inicio_negras: float
+    fin_negras: float
+
+
+@dataclass(frozen=True)
 class Parte:
     """Una parte de la partitura (un instrumento), con todos sus pentagramas y voces."""
 
@@ -504,6 +514,7 @@ class Parte:
     armaduras: Tuple[Armadura, ...] = ()
     compases: Tuple[Compas, ...] = ()                    # indicaciones de compás (3/4, 6/8…)
     inicios_compas: Tuple[Tuple[int, float], ...] = ()   # (número, inicio en negras) de cada barra
+    ligaduras_expresion: Tuple[LigaduraExpresion, ...] = ()
 
     @property
     def notas(self) -> Iterator[NotaEvento]:
@@ -675,10 +686,3 @@ def _ligadura_abierta(abiertas, sonidos, clave, inicio) -> Optional[int]:
         if abs(sonidos[indice].fin - inicio) < 1e-6:
             return indice
     return None
-
-
-def __getattr__(nombre: str):
-    if nombre == "SesionProgreso":
-        from .sesion import SesionProgreso
-        return SesionProgreso
-    raise AttributeError(f"module {__name__!r} has no attribute {nombre!r}")
