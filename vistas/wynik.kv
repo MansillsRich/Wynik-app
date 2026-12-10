@@ -6,6 +6,7 @@
 #:import mezcla vistas.componentes.mezcla
 #:import textura_degradado vistas.componentes.textura_degradado
 #:import textura_imagen vistas.componentes.textura_imagen
+#:import mezcla vistas.componentes.mezcla
 
 # Pantallas de Wynik. Los componentes (Boton, Opcion, Superficie, BarraSuperior…) están en
 # componentes.py / componentes.kv; los colores, letras y medidas, en tema.py.
@@ -1989,10 +1990,102 @@ ScreenManager:
 #  Ajustes
 # ==========================================================================================
 
+<OpcionCuerdaAfinador>:
+    texto: str(self.numero) + ".ª"
+    detalle: self.panel.notas_cuerdas[self.numero - 1] if self.panel else ""
+    activa: self.panel.cuerda == self.numero if self.panel else False
+    tono: "esmeralda"
+    on_release: self.panel.seleccionar(self.numero)
+
+<AfinadorWidget>:
+    orientation: "vertical"
+    padding: dp(10)
+    spacing: dp(8)
+    size_hint_y: None
+    height: self.minimum_height
+    nivel: "secundario"
+    visible: self.abierto
+    GrupoOpciones:
+        ancho_minimo: dp(105)
+        max_columnas: 2
+        Opcion:
+            texto: "Automático"
+            activa: root.manual is None
+            on_release: root.seleccionar(None)
+        Opcion:
+            texto: "Manual"
+            activa: root.manual is not None
+            on_release: root.seleccionar(root.cuerda or 6)
+    Superficie:
+        nivel: "vidrio"
+        fondo: T.SUPERFICIE_2
+        radio: dp(16)
+        orientation: "vertical"
+        padding: dp(10), dp(8)
+        spacing: dp(2)
+        size_hint_y: None
+        height: self.minimum_height
+        MedidorAfinador:
+            size_hint_y: None
+            height: dp(138)
+            tolerancia: root.tolerancia
+            cents: None if root.desviacion is None else max(-50, min(50, root.desviacion))
+            color_aguja: root.color_estado
+        Etiqueta:
+            text: root.nota
+            halign: "center"
+            color: T.PRIMARIO_OSCURO
+            font_name: T.FUENTE_TITULO
+            font_size: sp(31 * app.escala_fuente)
+        Secundario:
+            text: "Detectada " + root.frecuencia + "   ·   Objetivo " + root.objetivo
+            halign: "center"
+        Etiqueta:
+            text: "— cents" if root.desviacion is None else "{:+.1f} cents".format(root.desviacion).replace(".", ",")
+            halign: "center"
+            bold: True
+        Etiqueta:
+            text: root.estado
+            halign: "center"
+            bold: True
+            color: mezcla(T.PRIMARIO_OSCURO, root.color_estado, 0.55)
+    GrupoOpciones:
+        ancho_minimo: dp(66)
+        max_columnas: 6
+        OpcionCuerdaAfinador:
+            panel: root
+            numero: 1
+        OpcionCuerdaAfinador:
+            panel: root
+            numero: 2
+        OpcionCuerdaAfinador:
+            panel: root
+            numero: 3
+        OpcionCuerdaAfinador:
+            panel: root
+            numero: 4
+        OpcionCuerdaAfinador:
+            panel: root
+            numero: 5
+        OpcionCuerdaAfinador:
+            panel: root
+            numero: 6
+    Boton:
+        variante: "secundario"
+        texto: "Reproducir nota objetivo"
+        icono: "volume-high"
+        disabled: root.cuerda is None or root.referencia_activa or root.guia_sonando or root.microfono_ocupado
+        on_release: root.reproducir(app.volumen_audio)
+    Secundario:
+        text: root.error_salida
+        visible: bool(root.error_salida)
+        color: T.ERROR
+        halign: "center"
+
 <AjustesScreen>:
     name: "ajustes"
     on_enter: app.iniciar_monitor_microfono()
-    on_leave: app.detener_monitor_microfono()
+    on_pre_leave: app.salir_monitor_ajustes()
     BoxLayout:
         orientation: "vertical"
         # Cabecera vítrea con Atrás, título Ajustes y marca Wynik a la derecha
@@ -2058,7 +2151,7 @@ ScreenManager:
                             icono: "waveform"
                             titulo: "Ruido de fondo"
                             ayuda: "Desactivado: se usa la sensibilidad manual." if app.sensibilidad_manual else app.texto_calibracion
-                            disabled: app.sensibilidad_manual
+                            disabled: app.sensibilidad_manual or panel_afinador.referencia_activa
                             opacity: 0.45 if app.sensibilidad_manual else 1.0
                             Boton:
                                 variante: "primario"
@@ -2104,8 +2197,8 @@ ScreenManager:
                                 icono: "tune-vertical"
                                 texto: "Ajustar sensibilidad"
                                 height: dp(44)
-                                disabled: not app.sensibilidad_manual
-                                opacity: 1.0 if app.sensibilidad_manual else 0.45
+                                disabled: not app.sensibilidad_manual or panel_afinador.referencia_activa
+                                opacity: 0.45 if self.disabled else 1.0
                                 on_release: app.abrir_ajuste_sensibilidad()
                         TarjetaAjuste:
                             icono: "music-note-outline"
@@ -2148,6 +2241,17 @@ ScreenManager:
                                     tono: "esmeralda"
                                     activa: app.afinacion_guitarra == "re_abierta"
                                     on_release: app.cambiar_afinacion("re_abierta")
+                            Boton:
+                                texto: "Cerrar afinador" if panel_afinador.abierto else "Abrir afinador de guitarra"
+                                icono: "chevron-up" if panel_afinador.abierto else "guitar-acoustic"
+                                variante: "secundario"
+                                on_release: app.alternar_afinador(panel_afinador)
+                            AfinadorWidget:
+                                id: panel_afinador
+                                afinacion: app.afinacion_guitarra
+                                la4: app.la4
+                                umbral_dbfs: app.umbral_microfono_dbfs
+                                guia_sonando: app.reproduciendo_audio
                         TarjetaAjuste:
                             icono: "timer-outline"
                             titulo: "Evaluación"

@@ -77,6 +77,7 @@ class MezcladorSalida:
     def _asegurar_stream(self) -> bool:
         if self._stream is not None:
             return True
+        stream = None
         try:
             import sounddevice as sd
             stream = sd.OutputStream(
@@ -91,6 +92,11 @@ class MezcladorSalida:
             return True
         except Exception:
             self._stream = None
+            if stream is not None:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
             return False
 
     def _cerrar_si_inactivo(self) -> None:
@@ -102,8 +108,10 @@ class MezcladorSalida:
         self._stream = None
         if stream is not None:
             try:
-                stream.stop()
-                stream.close()
+                try:
+                    stream.stop()
+                finally:
+                    stream.close()
             except Exception:
                 pass
 

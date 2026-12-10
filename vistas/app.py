@@ -257,6 +257,7 @@ class WynikApp(MDApp):
     def build(self):
         from .fuentes import registrar_fuentes
         from . import componentes  # noqa: F401 - registra los componentes en Factory
+        from .widgets import afinador_widget  # noqa: F401 - registra el panel y su medidor
         from .widgets import ilustraciones  # noqa: F401
         icono_ventana = _resolver_icono_ventana(ICONO_APP_PATH)
         if icono_ventana:
@@ -316,6 +317,7 @@ class WynikApp(MDApp):
         self._sincronizando_sensibilidad = False
         self._evento_monitor_mic = None
         self._captura_monitor_mic = None
+        self._afinador_ajustes = None
         self._cache_metadatos_partitura = {}
         self._dropdown_orden_biblioteca = None
         self._posicion_anterior = None
@@ -391,12 +393,14 @@ class WynikApp(MDApp):
             return True
 
     def on_stop(self):
+        self.cerrar_afinador()
         self.detener_escucha()
         self._cancelar_calibracion()
         self.detener_monitor_microfono()
         self._guardar_ajustes(inmediato=True)
 
     def on_pause(self):
+        self.cerrar_afinador()
         self._guardar_ajustes(inmediato=True)
         return True
 
@@ -757,6 +761,9 @@ class WynikApp(MDApp):
 
     def siguiente_dispositivo(self):
         from audio.captura import dispositivos_de_entrada
+        if self._afinador_ajustes is not None and self._motor_calibracion is not None:
+            self._mensaje("Espera a que termine la medición del ruido de fondo.")
+            return
         tenia_monitor = self._captura_monitor_mic is not None
         if tenia_monitor:
             self.detener_monitor_microfono()
@@ -781,6 +788,45 @@ class WynikApp(MDApp):
         from audio.captura import CapturaSounddevice
         return CapturaSounddevice(dispositivo=self.dispositivo_entrada, reloj=self.reloj)
 
+    def alternar_afinador(self, panel):
+        if self._afinador_ajustes is panel:
+            self.cerrar_afinador()
+            return
+        self._afinador_ajustes = panel
+        panel.abrir()
+        if self._asegurar_permiso_microfono(al_conceder=self._activar_captura_afinador):
+            self._activar_captura_afinador()
+
+    def _activar_captura_afinador(self):
+        panel = self._afinador_ajustes
+        if panel is None or self.root.current != "ajustes":
+            return
+        if (self._motor_calibracion is not None or self._motor_sensibilidad is not None
+                or (self.controlador is not None and self.controlador.escuchando)):
+            panel.soltar_captura("ocupado")
+            return
+        captura = self._captura_monitor_mic
+        if captura is not None:
+            try:
+                activa = captura.activa
+            except Exception:  # el dispositivo puede haberse desconectado
+                activa = False
+            if activa:
+                panel.tomar_captura(captura)
+                return
+            self.detener_monitor_microfono()
+        self.iniciar_monitor_microfono()
+
+    def cerrar_afinador(self):
+        panel = getattr(self, "_afinador_ajustes", None)
+        self._afinador_ajustes = None
+        if panel is not None:
+            panel.cerrar()
+
+    def salir_monitor_ajustes(self):
+        self.cerrar_afinador()
+        self.detener_monitor_microfono()
+
     def iniciar_monitor_microfono(self):
         """Abre una lectura ligera de nivel `dBFS` mientras la pantalla Ajustes está visible."""
         self._actualizar_umbral_microfono_ui()
@@ -804,12 +850,18 @@ class WynikApp(MDApp):
             captura.abrir()
         except Exception:  # noqa: BLE001 - sin micrófono físico el medidor queda en -60 dBFS
             self.nivel_microfono_dbfs = -60.0
+            if self._afinador_ajustes is not None:
+                self._afinador_ajustes.soltar_captura()
             return
         self._captura_monitor_mic = captura
+        if self._afinador_ajustes is not None:
+            self._afinador_ajustes.tomar_captura(captura)
         self._evento_monitor_mic = Clock.schedule_interval(self._tick_monitor_microfono, 0.06)
 
     def detener_monitor_microfono(self):
         """Detiene inmediatamente la lectura `dBFS` al salir de Ajustes o al iniciar otra captura."""
+        if getattr(self, "_afinador_ajustes", None) is not None:
+            self._afinador_ajustes.soltar_captura("ocupado")
         if getattr(self, "_evento_monitor_mic", None) is not None:
             self._evento_monitor_mic.cancel()
             self._evento_monitor_mic = None
@@ -830,18 +882,23 @@ class WynikApp(MDApp):
         if self.root is not None and self.root.current != "ajustes":
             self.detener_monitor_microfono()
             return False
-        bloques = captura.cola.sacar_todos()
-        if not bloques:
-            self.nivel_microfono_dbfs = max(-60.0, self.nivel_microfono_dbfs * 0.85 + (-60.0) * 0.15)
-            return True
-        from audio.senal import nivel_dbfs
-        medido = max(float(nivel_dbfs(b.muestras)) for b in bloques[-3:])
+        if self._afinador_ajustes is not None:
+            medido = self._afinador_ajustes.nivel_dbfs
+        else:
+            bloques = captura.cola.sacar_todos()
+            if not bloques:
+                self.nivel_microfono_dbfs = max(-60.0, self.nivel_microfono_dbfs * 0.85 + (-60.0) * 0.15)
+                return True
+            from audio.senal import nivel_dbfs
+            medido = max(float(nivel_dbfs(b.muestras)) for b in bloques[-3:])
         medido = max(-60.0, min(0.0, medido))
         alfa = 0.50 if medido > self.nivel_microfono_dbfs else 0.22
         self.nivel_microfono_dbfs = self.nivel_microfono_dbfs + (medido - self.nivel_microfono_dbfs) * alfa
         return True
 
     def calibrar_ahora(self):
+        if self._afinador_ajustes is not None and self._afinador_ajustes.referencia_activa:
+            return
         if self.sensibilidad_manual:
             self._mensaje("Desactiva la sensibilidad manual para medir el ruido de fondo.")
             return
@@ -863,6 +920,8 @@ class WynikApp(MDApp):
         except MicrofonoNoDisponibleError as error:
             self.texto_calibracion = "No se pudo abrir el micrófono."
             self._mensaje(str(error))
+            if self._afinador_ajustes is not None:
+                self.iniciar_monitor_microfono()
             return
         motor.calibrar(1.0)
         self._motor_calibracion = motor
@@ -904,6 +963,8 @@ class WynikApp(MDApp):
 
     def abrir_ajuste_sensibilidad(self):
         """Abre la ventana para ajustar sensibilidad (slider + campo numérico + prueba en vivo)."""
+        if self._afinador_ajustes is not None and self._afinador_ajustes.referencia_activa:
+            return
         if not self.sensibilidad_manual:
             self._mensaje("Activa primero la casilla de sensibilidad manual.")
             return
@@ -932,6 +993,8 @@ class WynikApp(MDApp):
             motor.iniciar()
         except MicrofonoNoDisponibleError as error:
             self._mensaje(str(error))
+            if self._afinador_ajustes is not None:
+                self.iniciar_monitor_microfono()
             return
         self._motor_sensibilidad = motor
         self._cola_sensibilidad = cola

@@ -210,6 +210,7 @@ class CapturaSounddevice(CapturaBase):
         return self._sd
 
     def abrir(self) -> None:
+        flujo = None
         try:
             sd = self._modulo()
             info = sd.query_devices(self.dispositivo, "input")
@@ -223,6 +224,11 @@ class CapturaSounddevice(CapturaBase):
         except Exception as error:  # noqa: BLE001 - cualquier fallo del sistema de audio
             self._flujo = None
             self.estadisticas.errores.append(f"{type(error).__name__}: {error}")
+            if flujo is not None:
+                try:
+                    flujo.close()
+                except Exception as cierre:  # noqa: BLE001
+                    self.estadisticas.errores.append(f"close: {type(cierre).__name__}: {cierre}")
             raise MicrofonoNoDisponibleError(f"No se pudo abrir el micrófono ({error}).") from error
         self._flujo = flujo
         self.frecuencia_muestreo = float(getattr(flujo, "samplerate", frecuencia) or frecuencia)
