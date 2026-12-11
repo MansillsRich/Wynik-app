@@ -1,0 +1,12 @@
+Audiveris 5.11.0
+Copyright (C) Audiveris contributors
+GNU Affero General Public License v3. See LICENSE.
+
+Official release (Windows x64):
+https://github.com/Audiveris/audiveris/releases/tag/5.11.0
+
+Corresponding Audiveris source code:
+https://github.com/Audiveris/audiveris/archive/refs/tags/5.11.0.tar.gz
+
+Wynik invokes Audiveris as a separate process. The included Audiveris binaries
+are unmodified. The Java runtime's notices are in runtime/legal.

@@ -7,7 +7,7 @@ El objetivo de Wynik es cerrar la brecha entre el estudio teórico y la aplicaci
 ## 💡 Funcionalidades Clave
 
 *   **Soporte MusicXML:** Carga completa de archivos MusicXML, interpretando estructuras musicales complejas (partes, eventos, tempo).
-*   **Importación de PDF e Imágenes (OMR, solo escritorio):** Permite importar partituras en PDF o imagen convirtiéndolas automáticamente a MusicXML mediante la **CLI de Audiveris** (`-batch -transcribe -export`), ejecutada como herramienta externa local.
+*   **Importación de PDF e imágenes (escritorio):** Audiveris convierte partituras digitales, escaneos e imágenes a MusicXML. Si Audiveris no está disponible, Wynik también puede leer PDF vectoriales compatibles con fuentes musicales SMuFL.
 *   **Feedback en Tiempo Real:** Utiliza el micrófono del dispositivo para analizar la frecuencia y el momento exactos en que se toca una nota.
     *   Evalúa si la nota tocada es correcta.
     *   Evalúa la precisión rítmica y temporal (*timing*).
@@ -65,3 +65,15 @@ source .venv/bin/activate # En Windows: .venv\Scripts\activate
 
 # 3. Instalar todas las dependencias necesarias
 pip install -r requirements-escritorio.txt
+```
+
+En Windows, instala [Audiveris 5.11.0 x64](https://github.com/Audiveris/audiveris/releases/tag/5.11.0) para habilitar PDF escaneados e imágenes al ejecutar `main.py` desde VS Code. Su instalador incluye Java. Wynik busca la instalación habitual en `Program Files` y en `PATH`. Para una instalación personalizada, configura `WYNIK_AUDIVERIS_BIN` con la ruta completa a `Audiveris.exe` en el entorno desde el que arrancas Wynik.
+
+Para generar el ejecutable de Windows y su instalador, pasa a la compilación la carpeta completa de Audiveris que contiene `Audiveris.exe`, `app` y `runtime`. El empaquetado conserva esa estructura junto a `Wynik.exe` e Inno Setup instala ambas aplicaciones juntas. Los binarios de Audiveris se distribuyen sin modificaciones. Su licencia y código fuente están disponibles en el [repositorio de Audiveris](https://github.com/Audiveris/audiveris/tree/5.11.0).
+
+```powershell
+python -m pip install -r scripts/requirements-windows-build.txt
+.\scripts\build_windows.ps1 -AudiverisDir "C:\Program Files\Audiveris"
+```
+
+Para comprobar una conversión desde terminal se puede ejecutar `python main.py --convertir-omr "partitura.pdf" "carpeta-salida"` o `Wynik.exe --convertir-omr "partitura.pdf" "carpeta-salida"`. Ambos usan el mismo conversor que **Importar partitura**. Usa una carpeta de salida vacía para cada partitura.

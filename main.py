@@ -23,6 +23,31 @@ RAIZ_PROYECTO = Path(__file__).resolve().parent
 if str(RAIZ_PROYECTO) not in sys.path:
     sys.path.insert(0, str(RAIZ_PROYECTO))
 
+
+def _convertir_desde_terminal(argumentos: list[str]) -> int:
+    from argparse import ArgumentParser
+
+    from servicios.omr_service import ErrorOMR, convertir_a_musicxml
+
+    parser = ArgumentParser(prog="Wynik --convertir-omr")
+    parser.add_argument("partitura")
+    parser.add_argument("carpeta_salida")
+    opciones = parser.parse_args(argumentos)
+    try:
+        salida = convertir_a_musicxml(opciones.partitura, opciones.carpeta_salida)
+    except (ErrorOMR, OSError) as error:
+        if sys.stderr is not None:
+            print(error, file=sys.stderr)
+        return 1
+    if sys.stdout is not None:
+        print(salida)
+    return 0
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--convertir-omr"]:
+    sys.exit(_convertir_desde_terminal(sys.argv[2:]))
+
+
 from kivy.utils import platform
 
 ESCRITORIO = platform not in ("android", "ios")

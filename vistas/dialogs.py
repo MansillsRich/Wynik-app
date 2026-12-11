@@ -245,8 +245,7 @@ def _filtros_selector_archivo(permitir_omr: Optional[bool] = None) -> tuple[list
 
 def abrir_selector_de_archivo(callback_ruta_seleccionada: Callable[[Optional[str]], None]) -> None:
     """
-    Abre el selector de archivos MusicXML (.xml, .musicxml, .mxl) y, en escritorio con
-    Audiveris disponible, también PDF e imágenes.
+    Abre el selector de MusicXML, PDF de escritorio e imágenes cuando Audiveris está disponible.
     Llama a `callback_ruta_seleccionada` con la ruta absoluta o None si se cancela.
     """
     from kivy.utils import platform

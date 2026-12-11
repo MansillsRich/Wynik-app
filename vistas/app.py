@@ -54,7 +54,6 @@ from servicios import (
     ErrorOMR,
     convertir_a_musicxml,
     es_archivo_omr,
-    omr_disponible,
 )
 
 # Vistas y componentes UI
@@ -1117,7 +1116,7 @@ class WynikApp(MDApp):
     def _partitura_seleccionada(self, ruta):
         if not ruta:
             return
-        if omr_disponible() and es_archivo_omr(ruta):
+        if es_archivo_omr(ruta):
             self._importar_con_omr(ruta)
             return
         if self._cargar_partitura(ruta, agregar=True):
@@ -1127,7 +1126,7 @@ class WynikApp(MDApp):
         nombre_archivo = os.path.basename(ruta)
         dialogo_espera = self._dialogo(
             "Convirtiendo partitura",
-            f"Procesando «{nombre_archivo}» con Audiveris...\nEsto puede tardar unos segundos.",
+            f"Procesando «{nombre_archivo}»...\nEsto puede tardar unos segundos.",
             icono="file-music-outline",
             botones=(("Segundo plano", "texto", None),),
         )

@@ -159,6 +159,26 @@ class TestOmrService(unittest.TestCase):
         self.assertIn("*.png", filtros_con_omr)
         self.assertIn("PDF", msg_con)
 
+    def test_filtros_sin_audiveris_admiten_pdf_digital(self):
+        with patch("servicios.omr_service.es_plataforma_android", return_value=False):
+            with patch("servicios.omr_service.buscar_binario_audiveris", return_value=None):
+                filtros, mensaje = filtros_selector_partitura()
+        self.assertIn("*.pdf", filtros)
+        self.assertNotIn("*.png", filtros)
+        self.assertIn("PDF digital", mensaje)
+
+    def test_pdf_digital_sin_audiveris_usa_el_conversor_vectorial(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pdf = os.path.join(tmpdir, "obra.pdf")
+            salida = os.path.join(tmpdir, "obra.musicxml")
+            with open(pdf, "wb") as archivo:
+                archivo.write(b"%PDF-1.4")
+            with patch("servicios.omr_service.es_plataforma_android", return_value=False):
+                with patch("servicios.omr_service.buscar_binario_audiveris", return_value=None):
+                    with patch("servicios.omr_service.convertir_pdf_vectorial", return_value=salida) as vectorial:
+                        self.assertEqual(convertir_a_musicxml(pdf, carpeta_salida=tmpdir), salida)
+            vectorial.assert_called_once_with(pdf, salida)
+
     def test_buscar_musicxml_generados_orden_natural_y_excluye_combinado(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             for nombre in ("obra.mvt10.mxl", "obra.mvt2.mxl", "obra.mvt1.mxl", "obra.completo.mxl"):
