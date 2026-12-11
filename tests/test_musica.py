@@ -72,6 +72,42 @@ class TestMusica(unittest.TestCase):
         finally:
             ruta.unlink(missing_ok=True)
 
+    def test_importar_ligadura_entre_pentagramas_musicxml(self):
+        xml = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN"
+  "http://www.musicxml.org/dtds/partwise.dtd">
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>1</divisions>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        <staves>2</staves>
+      </attributes>
+      <note>
+        <pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type><staff>1</staff>
+        <notations><slur type="stop" number="1"/></notations>
+      </note>
+      <backup><duration>1</duration></backup>
+      <note>
+        <pitch><step>G</step><octave>3</octave></pitch><duration>1</duration><type>quarter</type><staff>2</staff>
+        <notations><slur type="start" number="1"/></notations>
+      </note>
+    </measure>
+  </part>
+</score-partwise>"""
+        with tempfile.NamedTemporaryFile("w", suffix=".musicxml", encoding="utf-8", delete=False) as tmp:
+            tmp.write(xml)
+            ruta = Path(tmp.name)
+        try:
+            partitura = importar_musicxml(str(ruta))
+            parte = partitura.partes[0]
+            self.assertEqual(parte.pentagramas, 2)
+            self.assertEqual(len(parte.eventos), 2)
+        finally:
+            ruta.unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()

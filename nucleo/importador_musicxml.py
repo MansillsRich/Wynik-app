@@ -225,6 +225,27 @@ def _convertir_parte(parte_id: str, nombre: str, pentagramas_m21: List, mapa: Ma
                  claves, armaduras, compases, inicios_compas, ligaduras_exp)
 
 
+def _posicion_extremo_slur(elemento, pentagrama_actual: int, pentagramas_m21: List,
+                           posiciones_m21: Dict[int, Dict[int, Tuple[float, str]]],
+                           voz_por_defecto: str) -> Optional[Tuple[float, str]]:
+    """Localiza `(inicio, voz)` de un extremo de `<slur>` en la parte, incluso entre pentagramas."""
+    from music21.sites import SitesException
+
+    elem_id = id(elemento)
+    encontrado = posiciones_m21.get(pentagrama_actual, {}).get(elem_id)
+    if encontrado is not None:
+        return encontrado
+    for mapa in posiciones_m21.values():
+        if elem_id in mapa:
+            return mapa[elem_id]
+    for staff in pentagramas_m21:
+        try:
+            return float(elemento.getOffsetInHierarchy(staff)), voz_por_defecto
+        except SitesException:
+            continue
+    return None
+
+
 def _ligaduras_expresion(pentagramas_m21: List,
                          posiciones_m21: Dict[int, Dict[int, Tuple[float, str]]]) -> Tuple[LigaduraExpresion, ...]:
     """Extrae ligaduras de expresión (`<slur>`) de cada pentagrama."""
@@ -233,18 +254,17 @@ def _ligaduras_expresion(pentagramas_m21: List,
     vistas = set()
     resultado: List[LigaduraExpresion] = []
     for pentagrama, m21_parte in enumerate(pentagramas_m21, start=1):
-        mapa = posiciones_m21.get(pentagrama, {})
         for slur in m21_parte.recurse().getElementsByClass(spanner.Slur):
             primero = slur.getFirst()
             ultimo = slur.getLast()
             if primero is None or ultimo is None or primero is ultimo:
                 continue
-            pos_ini = mapa.get(id(primero))
-            pos_fin = mapa.get(id(ultimo))
+            pos_ini = _posicion_extremo_slur(primero, pentagrama, pentagramas_m21, posiciones_m21, "1")
             if pos_ini is None:
-                pos_ini = (float(primero.getOffsetInHierarchy(m21_parte)), "1")
+                continue
+            pos_fin = _posicion_extremo_slur(ultimo, pentagrama, pentagramas_m21, posiciones_m21, pos_ini[1])
             if pos_fin is None:
-                pos_fin = (float(ultimo.getOffsetInHierarchy(m21_parte)), pos_ini[1])
+                continue
             inicio, voz = pos_ini
             fin, _ = pos_fin
             if fin <= inicio + 1e-9:
