@@ -179,6 +179,42 @@ class TestOmrService(unittest.TestCase):
                         self.assertEqual(convertir_a_musicxml(pdf, carpeta_salida=tmpdir), salida)
             vectorial.assert_called_once_with(pdf, salida)
 
+    def test_android_rechaza_imagenes_y_permite_pdf_digital(self):
+        from servicios.omr_vectorial import ErrorOMRVectorial
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            imagen = os.path.join(tmpdir, "escaneo.png")
+            pdf = os.path.join(tmpdir, "digital.pdf")
+            salida = os.path.join(tmpdir, "digital.musicxml")
+            with open(imagen, "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\n")
+            with open(pdf, "wb") as f:
+                f.write(b"%PDF-1.4")
+
+            with patch.dict(os.environ, {"ANDROID_ARGUMENT": "1"}, clear=False):
+                with self.assertRaises(ErrorOMR) as ctx_img:
+                    convertir_a_musicxml(imagen, carpeta_salida=tmpdir)
+                self.assertIn("imágenes", str(ctx_img.exception).lower())
+
+                with patch("servicios.omr_service.convertir_pdf_vectorial", return_value=salida) as vectorial:
+                    self.assertEqual(convertir_a_musicxml(pdf, carpeta_salida=tmpdir), salida)
+                vectorial.assert_called_once_with(pdf, salida)
+
+                with patch(
+                    "servicios.omr_service.convertir_pdf_vectorial",
+                    side_effect=ErrorOMRVectorial("PDF escaneado."),
+                ):
+                    with self.assertRaises(ErrorOMR) as ctx_scan:
+                        convertir_a_musicxml(pdf, carpeta_salida=tmpdir)
+                self.assertIn("PDF digitales", str(ctx_scan.exception))
+
+    def test_filtros_en_android_admiten_pdf_digital(self):
+        with patch.dict(os.environ, {"ANDROID_ARGUMENT": "1"}, clear=False):
+            filtros, mensaje = filtros_selector_partitura()
+        self.assertIn("*.pdf", filtros)
+        self.assertNotIn("*.png", filtros)
+        self.assertIn("PDF digital", mensaje)
+
     def test_buscar_musicxml_generados_orden_natural_y_excluye_combinado(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             for nombre in ("obra.mvt10.mxl", "obra.mvt2.mxl", "obra.mvt1.mxl", "obra.completo.mxl"):

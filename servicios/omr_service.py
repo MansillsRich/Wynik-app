@@ -5,8 +5,8 @@ Permite convertir partituras en PDF o imagen a MusicXML (.mxl / .xml) para que
 puedan cargarse con `servicios.partitura_service`.
 
 Multiplataforma:
-- Escritorio (Linux, Windows, macOS): invoca el binario de Audiveris si está disponible.
-- Android: deshabilitado por completo (Audiveris requiere JVM 25 SE y binarios de escritorio).
+- Escritorio (Linux, Windows, macOS): invoca el binario de Audiveris si está disponible, o usa el conversor vectorial para PDF digitales.
+- Android: habilitado únicamente para PDF digitales mediante el conversor vectorial (Audiveris e imágenes siguen deshabilitados).
 """
 
 import copy
@@ -99,8 +99,10 @@ def filtros_selector_partitura(permitir_omr: Optional[bool] = None) -> tuple[lis
     if habilitado:
         filtros.extend(["*.pdf", "*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp"])
         return filtros, "Elige un archivo MusicXML (.musicxml, .xml, .mxl) o PDF/imagen."
-    if permitir_omr is None and omr_soportado_en_plataforma():
+    if permitir_omr is None:
         filtros.append("*.pdf")
+        if es_plataforma_android():
+            return filtros, "Elige un archivo MusicXML (.musicxml, .xml, .mxl) o un PDF digital."
         return filtros, "Elige un MusicXML o PDF digital. Los escaneos e imágenes necesitan Audiveris."
     return filtros, "Elige un archivo MusicXML (.musicxml, .xml o .mxl)."
 
@@ -239,17 +241,21 @@ def convertir_a_musicxml(
     Devuelve la ruta al MusicXML generado. Sin Audiveris, usa el conversor
     vectorial para PDF y devuelve un error para imágenes o PDF incompatibles.
     """
-    if es_plataforma_android():
-        raise ErrorOMR("La conversión de PDF e imágenes no está disponible en Android.")
-
     if not ruta_entrada or not os.path.isfile(ruta_entrada):
         raise ErrorOMR(f"No se encuentra el archivo de entrada: {ruta_entrada}")
 
     if not es_archivo_omr(ruta_entrada):
         raise ErrorOMR("Formato no compatible para OMR. Usa PDF o imagen (PNG, JPG, TIFF, BMP).")
 
+    es_pdf = ruta_entrada.lower().endswith(".pdf")
+    if es_plataforma_android() and not es_pdf:
+        raise ErrorOMR(
+            "La conversión de imágenes no está disponible en Android. "
+            "Solo se admiten archivos MusicXML o PDF digitales."
+        )
+
     binario = buscar_binario_audiveris(ruta_audiveris)
-    if not binario and not ruta_entrada.lower().endswith(".pdf"):
+    if not binario and not es_pdf:
         raise ErrorOMR(
             "No se encontró el binario de Audiveris. "
             "Instala Audiveris o define WYNIK_AUDIVERIS_BIN."
@@ -267,6 +273,10 @@ def convertir_a_musicxml(
         try:
             return convertir_pdf_vectorial(ruta_entrada, ruta_xml)
         except ErrorOMRVectorial as error:
+            if es_plataforma_android():
+                raise ErrorOMR(
+                    f"{error} En Android solo se pueden convertir PDF digitales (no escaneados)."
+                ) from error
             raise ErrorOMR(
                 f"{error} Para convertir escaneos u otros PDF, instala Audiveris "
                 "o define WYNIK_AUDIVERIS_BIN."
