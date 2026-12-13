@@ -140,6 +140,29 @@ class EstimadorYin:
         f, a = self.estimar_lote(np.asarray(trama, dtype=np.float64)[None, :])
         return EstimacionAltura(float(f[0]), float(a[0]))
 
+    def estimar_con_diferencia(self, trama, comprobar_subarmonicos: bool = True
+                               ) -> Tuple[EstimacionAltura, np.ndarray]:
+        """Como `estimar`, pero devuelve también d'(τ) para que el llamador pueda verificar
+        periodos alternativos (p. ej. subarmónicos en el afinador) sin recalcularla."""
+        x = np.asarray(trama, dtype=np.float64)
+        d = self.diferencia_normalizada(x)[0]
+        if float(np.dot(x[-self.longitud_trama:], x[-self.longitud_trama:])) <= 1e-12:
+            return EstimacionAltura(math.nan, 1.0), d
+        tau, valor = self._elegir_periodo(d, comprobar_subarmonicos=comprobar_subarmonicos)
+        if tau is None:
+            return EstimacionAltura(math.nan, 1.0), d
+        return EstimacionAltura(self.frecuencia_muestreo / tau, valor), d
+
+    def minimo_cercano(self, d: np.ndarray, tau: float, radio: int = 2) -> Tuple[float, float]:
+        """Mínimo interpolado de d' en torno a `tau` (± `radio` muestras): (τ, d'(τ))."""
+        centro = int(round(tau))
+        inicio = max(centro - radio, 1)
+        fin = min(centro + radio + 1, len(d) - 1)
+        if fin <= inicio:
+            return float(tau), 1.0
+        local = inicio + int(np.argmin(d[inicio:fin]))
+        return self._interpolar(d, local)
+
     def diferencia_normalizada(self, tramas: np.ndarray) -> np.ndarray:
         """d'(τ) para τ = 0..τ_max de cada trama (filas). Las tramas más largas que
         `longitud_trama` se recortan por el final (se usan las muestras más recientes)."""
@@ -192,7 +215,7 @@ class EstimadorYin:
             aperiodicidades[i] = valor
         return frecuencias, aperiodicidades
 
-    def _elegir_periodo(self, d: np.ndarray):
+    def _elegir_periodo(self, d: np.ndarray, comprobar_subarmonicos: bool = True):
         tau_min, tau_max = self.tau_min, self.tau_max - 1
         segmento = d[tau_min: tau_max]
         if segmento.size == 0:
@@ -204,7 +227,10 @@ class EstimadorYin:
                 tau += 1
         else:
             tau = tau_min + int(np.argmin(segmento))
-        return self._comprobar_subarmonicos(d, *self._interpolar(d, tau))
+        tau_i, valor_i = self._interpolar(d, tau)
+        if not comprobar_subarmonicos:
+            return tau_i, valor_i
+        return self._comprobar_subarmonicos(d, tau_i, valor_i)
 
     def _comprobar_subarmonicos(self, d: np.ndarray, tau: float, valor: float):
         """Prefiere 2τ..5τ si su mínimo (interpolado) es claramente menor que el de τ.

@@ -62,12 +62,26 @@ class TestMedicionAfinador(unittest.TestCase):
         self.comprobar_afinacion("re_abierta", (293.66, 220, 185, 146.83, 110, 73.42))
 
     def test_desviacion_en_ambas_direcciones_y_fuera_de_la_escala(self):
-        for diferencia, estado in ((-65, "grave"), (21, "aguda"), (2.5, "afinada"), (-3.5, "grave")):
+        for diferencia, estado in ((-65, "grave"), (21, "aguda"), (2.5, "afinada"),
+                                   (7.5, "afinada"), (-8.5, "grave")):
             with self.subTest(diferencia=diferencia):
                 senal = SenalDePrueba()
                 lectura = senal.tocar(110 * 2 ** (diferencia / 1200))[-1]
                 self.assertAlmostEqual(lectura.desviacion, diferencia, delta=0.3)
                 self.assertEqual(lectura.estado, estado)
+
+    def test_histeresis_mantiene_afinada_ante_pequena_variacion(self):
+        sr = 48000
+        # Transición continua de fase desde 0 cents hasta +9 cents (dentro de TOLERANCIA_MANTENER_CENTS=10).
+        t1 = np.arange(int(0.5 * sr)) / sr
+        f1 = np.full_like(t1, 110.0)
+        t2 = np.arange(int(0.4 * sr)) / sr
+        f2 = 110.0 * 2 ** (np.linspace(0.0, 9.0, len(t2)) / 1200.0)
+        frec = np.concatenate((f1, f2))
+        fase = 2 * np.pi * np.cumsum(frec) / sr
+        muestras = (0.3 * np.sin(fase)).astype(np.float32)
+        lecturas = self._procesar_senal(muestras, sr=sr, cuerda_manual=5)
+        self.assertEqual(lecturas[-1].estado, "afinada")
 
     def test_confirma_varias_mediciones_antes_de_marcar_afinada(self):
         lecturas = SenalDePrueba(cuerda_manual=5).tocar(110)
@@ -135,6 +149,88 @@ class TestMedicionAfinador(unittest.TestCase):
         lectura = senal.bloque(np.sin(np.arange(1024)), estado="input overflow")
         self.assertEqual(lectura.estado, "insuficiente")
         self.assertIsNone(lectura.desviacion)
+
+    def _procesar_senal(self, muestras, sr=48000, **opciones):
+        senal = SenalDePrueba(sr=sr, **opciones)
+        lecturas = []
+        for inicio in range(0, len(muestras) - 1024 + 1, 1024):
+            lectura = senal.bloque(muestras[inicio:inicio + 1024])
+            if lectura is not None:
+                lecturas.append(lectura)
+        return lecturas
+
+    def test_graves_con_fundamental_atenuada_12db_no_saltan_a_armonicos(self):
+        # Fundamental −12 dB (amplitud ≈ 0,25) frente al 2.º y 3.º armónico dominantes.
+        armonicos = (10 ** (-12 / 20), 1.0, 0.9, 0.4, 0.2)
+        for cuerda, frecuencia in ((6, 82.4069), (5, 110.0)):
+            with self.subTest(cuerda=cuerda):
+                lecturas = SenalDePrueba().tocar(frecuencia, duracion=0.8, armonicos=armonicos)
+                con_cuerda = [l for l in lecturas if l.cuerda is not None]
+                self.assertTrue(con_cuerda)
+                self.assertTrue(all(l.cuerda == cuerda for l in con_cuerda))
+                self.assertEqual(con_cuerda[-1].estado, "afinada")
+                self.assertAlmostEqual(con_cuerda[-1].desviacion, 0.0, delta=1.5)
+
+    def test_ruido_ambiente_moderado_snr_15_20_db_no_cae_a_insuficiente(self):
+        sr = 48000
+        rng = np.random.default_rng(42)
+        t = np.arange(int(1.2 * sr)) / sr
+        for cuerda, frecuencia in ((6, 82.4069), (3, 195.9977), (1, 329.6276)):
+            with self.subTest(cuerda=cuerda):
+                pura = (0.25 * np.sin(2 * np.pi * frecuencia * t)
+                        + 0.18 * np.sin(2 * np.pi * 2 * frecuencia * t)
+                        + 0.10 * np.sin(2 * np.pi * 3 * frecuencia * t))
+                potencia = float(np.mean(pura ** 2))
+                ruido = rng.normal(0.0, np.sqrt(potencia / 10 ** (16 / 10)), len(t))
+                zumbido = 0.015 * np.sin(2 * np.pi * 50.0 * t)
+                lecturas = self._procesar_senal((pura + ruido + zumbido).astype(np.float32), sr=sr)
+                estables = lecturas[len(lecturas) // 4:]
+                self.assertTrue(estables)
+                self.assertFalse(any(l.estado == "insuficiente" for l in estables))
+                self.assertTrue(all(l.cuerda == cuerda for l in estables))
+                self.assertAlmostEqual(estables[-1].desviacion, 0.0, delta=3.0)
+
+    def test_ataque_y_decaimiento_natural_adsr_estable_sin_parpadeo(self):
+        sr = 48000
+        rng = np.random.default_rng(13)
+        t = np.arange(int(1.6 * sr)) / sr
+        f0 = 195.9977  # 3.ª cuerda G3
+        x = np.zeros_like(t)
+        for n, amp in ((1, 0.4), (2, 1.0), (3, 0.7), (4, 0.35)):
+            x += amp * np.exp(-t * (0.9 + 0.3 * n)) * np.sin(2 * np.pi * n * f0 * t)
+        x *= np.minimum(1.0, t / 0.004)
+        x += rng.normal(0.0, 1.0, len(t)) * np.exp(-t / 0.02) * 0.5  # transiente de púa
+        x = (0.3 * x / np.max(np.abs(x))).astype(np.float32)
+
+        lecturas = self._procesar_senal(x, sr=sr)
+        inicio = next(i for i, l in enumerate(lecturas) if l.cuerda is not None)
+        tras_enganche = lecturas[inicio:]
+        self.assertTrue(all(l.cuerda == 3 for l in tras_enganche))
+        self.assertFalse(any(l.estado == "insuficiente" for l in tras_enganche))
+        self.assertTrue(any(l.estado == "afinada" for l in tras_enganche))
+
+    def test_manual_bloqueado_desafinada_200_cents_sin_salto_de_octava(self):
+        armonicos = (10 ** (-12 / 20), 1.0, 0.8, 0.3)
+        for cuerda, f0 in ((6, 82.4069), (5, 110.0), (3, 195.9977)):
+            for desvio, estado in ((-200.0, "grave"), (200.0, "aguda")):
+                with self.subTest(cuerda=cuerda, desvio=desvio):
+                    f = f0 * 2 ** (desvio / 1200)
+                    lecturas = SenalDePrueba(cuerda_manual=cuerda).tocar(
+                        f, duracion=0.6, armonicos=armonicos)
+                    self.assertEqual(lecturas[-1].cuerda, cuerda)
+                    self.assertEqual(lecturas[-1].estado, estado)
+                    self.assertAlmostEqual(lecturas[-1].desviacion, desvio, delta=3.0)
+
+    def test_hold_breve_resiste_microcaida_y_bloque_ruidoso(self):
+        senal = SenalDePrueba()
+        self.assertEqual(senal.tocar(110.0, duracion=0.5)[-1].estado, "afinada")
+        rng = np.random.default_rng(99)
+        # Un par de bloques ruidosos (< 300 ms) mantienen la última lectura válida.
+        for _ in range(3):
+            lectura = senal.bloque(rng.normal(0.0, 0.15, 1024))
+        self.assertIsNotNone(lectura)
+        self.assertEqual(lectura.cuerda, 5)
+        self.assertEqual(lectura.estado, "afinada")
 
 
 class TestControladorAfinador(unittest.TestCase):

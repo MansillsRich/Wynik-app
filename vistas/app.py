@@ -59,6 +59,7 @@ from servicios import (
 # Vistas y componentes UI
 from .screens import (
     MenuScreen,
+    AfinadorScreen,
     ElegirPartituraScreen,
     AjustesInicioScreen,
     InterpreteScreen,
@@ -75,7 +76,7 @@ KV_COMPONENTES = os.path.join(_VISTAS_DIR, "componentes.kv")
 ASSETS_DIR = os.path.join(_VISTAS_DIR, "assets")
 ICONO_APP_PATH = os.path.join(ASSETS_DIR, "wynik_isotipo.png")
 # Profundidad de cada pantalla: decide el sentido de la transición (adelante / atrás).
-PROFUNDIDAD = {"menu": 0, "elegir_partitura": 1, "progreso": 1, "ajustes": 2,
+PROFUNDIDAD = {"menu": 0, "afinador": 1, "elegir_partitura": 1, "progreso": 1, "ajustes": 2,
                "ajustes_inicio": 2, "interprete": 3, "partitura_simple": 3}
 INTERVALO_TICK_S = 1.0 / 30.0
 # Tiempo que se espera tras detener la guía de audio antes de abrir el micrófono: lo que tarda
@@ -86,7 +87,13 @@ GUARDA_COLA_GUIA_S = 0.35
 # Segunda pulsación de «Atrás» que confirma salir de la práctica o de la aplicación.
 CONFIRMAR_ATRAS_S = 2.5
 # Pantalla a la que lleva «Atrás» desde cada pantalla (ajustes y práctica se tratan aparte).
-ATRAS = {"elegir_partitura": "menu", "progreso": "menu", "ajustes_inicio": "elegir_partitura"}
+ATRAS = {"afinador": "menu", "elegir_partitura": "menu", "progreso": "menu", "ajustes_inicio": "elegir_partitura"}
+_NOMBRES_CORTOS_AFINACION = {
+    "estandar": "Estándar",
+    "re_grave": "Drop D",
+    "medio_tono_abajo": "Medio tono abajo",
+    "re_abierta": "Re abierta",
+}
 
 from . import tema  # noqa: E402
 
@@ -165,6 +172,7 @@ class WynikApp(MDApp):
     tempo_partitura = NumericProperty(120)
     texto_tempo = StringProperty("")
     texto_afinacion = StringProperty("")             # afinación de guitarra activa (breve)
+    texto_afinacion_corta = StringProperty("Estándar")
     nombre_instrumento = StringProperty("Piano")
     pantalla_anterior = StringProperty("menu")
     convencion_guitarra = StringProperty("auto")     # auto | sonora | escrita_octava_alta
@@ -304,7 +312,10 @@ class WynikApp(MDApp):
         self._sincronizando_sensibilidad = False
         self._evento_monitor_mic = None
         self._captura_monitor_mic = None
-        self._afinador_ajustes = None
+        self._afinador_activo = None
+        self._captura_afinador = None
+        self._dropdown_afinacion = None
+        self._pantalla_antes_afinador = "menu"
         self._cache_metadatos_partitura = {}
         self._dropdown_orden_biblioteca = None
         self._posicion_anterior = None
@@ -395,8 +406,12 @@ class WynikApp(MDApp):
 
     def change_screen(self, screen_name: str):
         actual = self.root.current
+        if actual == "afinador" and screen_name != "afinador":
+            self.salir_afinador()
         if screen_name == "ajustes" and actual != "ajustes":
             self.pantalla_anterior = actual
+        if screen_name == "afinador" and actual != "afinador":
+            self._pantalla_antes_afinador = "ajustes" if actual == "ajustes" else "menu"
         transicion = getattr(self.root, "transition", None)
         if transicion is not None:
             if hasattr(transicion, "duration"):
@@ -489,6 +504,9 @@ class WynikApp(MDApp):
             return
         if actual == "ajustes":
             self.change_screen(self.pantalla_anterior or "menu")
+            return
+        if actual == "afinador":
+            self.change_screen(getattr(self, "_pantalla_antes_afinador", "menu") or "menu")
             return
         if actual == "ajustes_inicio":
             self.detener_audio()
@@ -583,6 +601,7 @@ class WynikApp(MDApp):
     def _actualizar_textos_configuracion(self):
         perfil = self._perfil()
         self.nombre_instrumento = perfil.nombre
+        self.texto_afinacion_corta = _NOMBRES_CORTOS_AFINACION.get(self.afinacion_guitarra, "Estándar")
         self.texto_afinacion = ""
         if perfil.clave == "guitarra":
             from nucleo.instrumentos import NOMBRES_AFINACION
@@ -735,7 +754,7 @@ class WynikApp(MDApp):
 
     def siguiente_dispositivo(self):
         from audio.captura import dispositivos_de_entrada
-        if self._afinador_ajustes is not None and self._motor_calibracion is not None:
+        if self._motor_calibracion is not None:
             self._mensaje("Espera a que termine la medición del ruido de fondo.")
             return
         tenia_monitor = self._captura_monitor_mic is not None
@@ -762,43 +781,128 @@ class WynikApp(MDApp):
         from audio.captura import CapturaSounddevice
         return CapturaSounddevice(dispositivo=self.dispositivo_entrada, reloj=self.reloj)
 
-    def alternar_afinador(self, panel):
-        if self._afinador_ajustes is panel:
-            self.cerrar_afinador()
+    def abrir_afinador(self):
+        """Navega a la vista dedicada del afinador de guitarra."""
+        self.change_screen("afinador")
+
+    def abrir_menu_afinacion(self, boton):
+        """Abre un desplegable con las 4 afinaciones de guitarra."""
+        if not self._con_interfaz:
             return
-        self._afinador_ajustes = panel
+        from kivy.metrics import dp
+        from kivy.uix.dropdown import DropDown
+        from .componentes import Boton, Superficie
+
+        if self._dropdown_afinacion is not None:
+            try:
+                self._dropdown_afinacion.dismiss()
+            except Exception:  # noqa: BLE001
+                pass
+        desplegable = DropDown(auto_width=False, width=max(dp(240), boton.width))
+        panel = Superficie(
+            orientation="vertical",
+            size_hint_y=None,
+            padding=(dp(6), dp(6)),
+            spacing=dp(4),
+            radio=dp(14),
+            sombra=True,
+        )
+        panel.bind(minimum_height=panel.setter("height"))
+        opciones = (
+            ("estandar", "Estándar · E A D G B E"),
+            ("re_grave", "Drop D · D A D G B E"),
+            ("medio_tono_abajo", "Medio tono abajo · E♭ A♭ D♭ G♭ B♭ E♭"),
+            ("re_abierta", "Re abierta · D A D F♯ A D"),
+        )
+        for clave, etiqueta in opciones:
+            activo = self.afinacion_guitarra == clave
+            item = Boton(
+                variante="secundario" if activo else "texto",
+                texto=etiqueta,
+                icono="check" if activo else "guitar-acoustic",
+                height=dp(42),
+            )
+            item.bind(
+                on_release=lambda _b, c=clave, dd=desplegable: (
+                    dd.dismiss(),
+                    self.cambiar_afinacion(c),
+                )
+            )
+            panel.add_widget(item)
+        desplegable.add_widget(panel)
+        self._dropdown_afinacion = desplegable
+        desplegable.open(boton)
+
+    def _obtener_panel_afinador(self):
+        if self.root is None:
+            return None
+        try:
+            pantalla = self.root.get_screen("afinador")
+            return pantalla.ids.get("panel_afinador_vista")
+        except Exception:  # noqa: BLE001
+            return None
+
+    def entrar_afinador(self):
+        """Inicia la vista del afinador y su captura de micrófono dedicada."""
+        self._actualizar_umbral_microfono_ui()
+        self._actualizar_textos_configuracion()
+        self.detener_monitor_microfono()
+        panel = self._obtener_panel_afinador()
+        if panel is None:
+            return
+        self._afinador_activo = panel
         panel.abrir()
         if self._asegurar_permiso_microfono(al_conceder=self._activar_captura_afinador):
             self._activar_captura_afinador()
 
     def _activar_captura_afinador(self):
-        panel = self._afinador_ajustes
-        if panel is None or self.root.current != "ajustes":
+        panel = getattr(self, "_afinador_activo", None)
+        if panel is None or self.root is None or self.root.current != "afinador":
             return
         if (self._motor_calibracion is not None or self._motor_sensibilidad is not None
                 or (self.controlador is not None and self.controlador.escuchando)):
             panel.soltar_captura("ocupado")
             return
-        captura = self._captura_monitor_mic
+        self.detener_monitor_microfono()
+        self._cerrar_captura_afinador()
+        try:
+            captura = self._crear_captura()
+            captura.cola.vaciar()
+            captura.abrir()
+        except Exception:  # noqa: BLE001 - sin micrófono físico o error de apertura
+            panel.soltar_captura("no_disponible")
+            return
+        self._captura_afinador = captura
+        panel.tomar_captura(captura)
+
+    def _cerrar_captura_afinador(self):
+        captura = getattr(self, "_captura_afinador", None)
+        self._captura_afinador = None
         if captura is not None:
             try:
-                activa = captura.activa
-            except Exception:  # el dispositivo puede haberse desconectado
-                activa = False
-            if activa:
-                panel.tomar_captura(captura)
-                return
-            self.detener_monitor_microfono()
-        self.iniciar_monitor_microfono()
+                captura.cerrar()
+                captura.cola.vaciar()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def salir_afinador(self):
+        """Detiene el afinador y libera el micrófono al salir de la pantalla."""
+        self.cerrar_afinador()
 
     def cerrar_afinador(self):
-        panel = getattr(self, "_afinador_ajustes", None)
-        self._afinador_ajustes = None
+        if getattr(self, "_dropdown_afinacion", None) is not None:
+            try:
+                self._dropdown_afinacion.dismiss()
+            except Exception:  # noqa: BLE001
+                pass
+            self._dropdown_afinacion = None
+        panel = getattr(self, "_afinador_activo", None)
+        self._afinador_activo = None
         if panel is not None:
             panel.cerrar()
+        self._cerrar_captura_afinador()
 
     def salir_monitor_ajustes(self):
-        self.cerrar_afinador()
         self.detener_monitor_microfono()
 
     def iniciar_monitor_microfono(self):
@@ -809,6 +913,8 @@ class WynikApp(MDApp):
         if self.controlador is not None and self.controlador.escuchando:
             return
         if self._motor_calibracion is not None or self._motor_sensibilidad is not None:
+            return
+        if self._captura_afinador is not None:
             return
         from kivy.utils import platform
         if platform == "android":
@@ -824,18 +930,12 @@ class WynikApp(MDApp):
             captura.abrir()
         except Exception:  # noqa: BLE001 - sin micrófono físico el medidor queda en -60 dBFS
             self.nivel_microfono_dbfs = -60.0
-            if self._afinador_ajustes is not None:
-                self._afinador_ajustes.soltar_captura()
             return
         self._captura_monitor_mic = captura
-        if self._afinador_ajustes is not None:
-            self._afinador_ajustes.tomar_captura(captura)
         self._evento_monitor_mic = Clock.schedule_interval(self._tick_monitor_microfono, 0.06)
 
     def detener_monitor_microfono(self):
         """Detiene inmediatamente la lectura `dBFS` al salir de Ajustes o al iniciar otra captura."""
-        if getattr(self, "_afinador_ajustes", None) is not None:
-            self._afinador_ajustes.soltar_captura("ocupado")
         if getattr(self, "_evento_monitor_mic", None) is not None:
             self._evento_monitor_mic.cancel()
             self._evento_monitor_mic = None
@@ -856,23 +956,18 @@ class WynikApp(MDApp):
         if self.root is not None and self.root.current != "ajustes":
             self.detener_monitor_microfono()
             return False
-        if self._afinador_ajustes is not None:
-            medido = self._afinador_ajustes.nivel_dbfs
-        else:
-            bloques = captura.cola.sacar_todos()
-            if not bloques:
-                self.nivel_microfono_dbfs = max(-60.0, self.nivel_microfono_dbfs * 0.85 + (-60.0) * 0.15)
-                return True
-            from audio.senal import nivel_dbfs
-            medido = max(float(nivel_dbfs(b.muestras)) for b in bloques[-3:])
+        bloques = captura.cola.sacar_todos()
+        if not bloques:
+            self.nivel_microfono_dbfs = max(-60.0, self.nivel_microfono_dbfs * 0.85 + (-60.0) * 0.15)
+            return True
+        from audio.senal import nivel_dbfs
+        medido = max(float(nivel_dbfs(b.muestras)) for b in bloques[-3:])
         medido = max(-60.0, min(0.0, medido))
         alfa = 0.50 if medido > self.nivel_microfono_dbfs else 0.22
         self.nivel_microfono_dbfs = self.nivel_microfono_dbfs + (medido - self.nivel_microfono_dbfs) * alfa
         return True
 
     def calibrar_ahora(self):
-        if self._afinador_ajustes is not None and self._afinador_ajustes.referencia_activa:
-            return
         if self.sensibilidad_manual:
             self._mensaje("Desactiva la sensibilidad manual para medir el ruido de fondo.")
             return
@@ -894,8 +989,6 @@ class WynikApp(MDApp):
         except MicrofonoNoDisponibleError as error:
             self.texto_calibracion = "No se pudo abrir el micrófono."
             self._mensaje(str(error))
-            if self._afinador_ajustes is not None:
-                self.iniciar_monitor_microfono()
             return
         motor.calibrar(1.0)
         self._motor_calibracion = motor
@@ -937,8 +1030,6 @@ class WynikApp(MDApp):
 
     def abrir_ajuste_sensibilidad(self):
         """Abre la ventana para ajustar sensibilidad (slider + campo numérico + prueba en vivo)."""
-        if self._afinador_ajustes is not None and self._afinador_ajustes.referencia_activa:
-            return
         if not self.sensibilidad_manual:
             self._mensaje("Activa primero la casilla de sensibilidad manual.")
             return
@@ -967,8 +1058,6 @@ class WynikApp(MDApp):
             motor.iniciar()
         except MicrofonoNoDisponibleError as error:
             self._mensaje(str(error))
-            if self._afinador_ajustes is not None:
-                self.iniciar_monitor_microfono()
             return
         self._motor_sensibilidad = motor
         self._cola_sensibilidad = cola

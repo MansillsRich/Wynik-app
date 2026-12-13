@@ -5,6 +5,7 @@ Todas las pantallas y componentes gráficos residen en este paquete.
 
 from .screens import (
     MenuScreen,
+    AfinadorScreen,
     ElegirPartituraScreen,
     AjustesInicioScreen,
     InterpreteScreen,
@@ -18,6 +19,7 @@ from .app import WynikApp, KV_PATH
 
 __all__ = [
     "MenuScreen",
+    "AfinadorScreen",
     "ElegirPartituraScreen",
     "AjustesInicioScreen",
     "InterpreteScreen",

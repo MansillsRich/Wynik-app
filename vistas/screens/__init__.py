@@ -9,6 +9,7 @@ from .interprete_screen import InterpreteScreen
 from .ajustes_screen import AjustesScreen
 from .progreso_screen import ProgresoScreen
 from .partitura_simple_screen import PartituraSimpleScreen
+from .afinador_screen import AfinadorScreen
 
 __all__ = [
     "MenuScreen",
@@ -18,4 +19,5 @@ __all__ = [
     "AjustesScreen",
     "ProgresoScreen",
     "PartituraSimpleScreen",
+    "AfinadorScreen",
 ]

@@ -105,6 +105,7 @@ def _cargar_wynik_app_headless():
     vistas_screens = types.ModuleType("vistas.screens")
     for _sname in (
         "MenuScreen",
+        "AfinadorScreen",
         "ElegirPartituraScreen",
         "AjustesInicioScreen",
         "InterpreteScreen",

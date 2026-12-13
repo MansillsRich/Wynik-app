@@ -15,6 +15,7 @@
 ScreenManager:
     transition: SlideTransition(duration=T.DURACION_TRANSICION)
     MenuScreen:
+    AfinadorScreen:
     ElegirPartituraScreen:
     AjustesInicioScreen:
     InterpreteScreen:
@@ -456,6 +457,11 @@ ScreenManager:
         activo: root.activa == "menu"
         on_release: app.change_screen("menu")
     ItemNavMovil:
+        icono: "guitar-acoustic"
+        texto: "Afinador"
+        activo: root.activa == "afinador"
+        on_release: app.abrir_afinador()
+    ItemNavMovil:
         icono: "file-music-outline"
         texto: "Partituras"
         activo: root.activa == "elegir_partitura"
@@ -662,10 +668,10 @@ ScreenManager:
                                 size_hint_x: None
                                 width: self.texture_size[0]
 
-                # 4 mosaicos vítreos con íconos glossy: 4 columnas (>= 600 dp) o 2x2 (< 600 dp)
+                # 5 mosaicos vítreos con íconos glossy: 5 columnas (>= 740 dp), 3 (>= 520 dp) o 2 (< 520 dp)
                 GrupoOpciones:
-                    ancho_minimo: dp(136)
-                    max_columnas: 4 if root.width >= dp(T.ANCHO_MEDIO) else 2
+                    ancho_minimo: dp(132)
+                    max_columnas: 5 if root.width >= dp(740) else (3 if root.width >= dp(520) else 2)
                     spacing: dp(12)
                     MosaicoInicio:
                         icono: "file-music-outline"
@@ -680,6 +686,12 @@ ScreenManager:
                         texto: "Mis partituras"
                         detalle: app.texto_biblioteca
                         on_release: app.change_screen("elegir_partitura")
+                    MosaicoInicio:
+                        icono: "guitar-acoustic"
+                        acento_esmeralda: True
+                        texto: "Afinador"
+                        detalle: "Guitarra 6 cuerdas"
+                        on_release: app.abrir_afinador()
                     MosaicoInicio:
                         icono: "chart-areaspline"
                         imagen: T.ICONO_PROGRESO_PATH
@@ -2004,89 +2016,269 @@ ScreenManager:
     on_release: self.panel.seleccionar(self.numero)
 
 <AfinadorWidget>:
-    orientation: "vertical"
-    padding: dp(10)
-    spacing: dp(8)
-    size_hint_y: None
-    height: self.minimum_height
+    # Contenedor 100 % transparente: el fondo líquido de Wynik se ve entre las dos tarjetas.
+    ancho_apaisado: self.width >= dp(760)
+    orientation: "horizontal" if self.ancho_apaisado else "vertical"
+    padding: 0
+    spacing: dp(16) if self.ancho_apaisado else dp(10)
     nivel: "secundario"
-    visible: self.abierto
-    GrupoOpciones:
-        ancho_minimo: dp(105)
-        max_columnas: 2
-        Opcion:
-            texto: "Automático"
-            activa: root.manual is None
-            on_release: root.seleccionar(None)
-        Opcion:
-            texto: "Manual"
-            activa: root.manual is not None
-            on_release: root.seleccionar(root.cuerda or 6)
+    fondo: 0, 0, 0, 0
+    borde: 0, 0, 0, 0
+    sombra: False
+    especular: False
+    # ---------------------------------------------------------------- Tarjeta 1: Dial
     Superficie:
         nivel: "vidrio"
-        fondo: T.SUPERFICIE_2
-        radio: dp(16)
+        radio: dp(T.RADIO_HERO)
         orientation: "vertical"
-        padding: dp(10), dp(8)
-        spacing: dp(2)
-        size_hint_y: None
-        height: self.minimum_height
+        padding: dp(14), dp(10), dp(14), dp(12)
+        spacing: dp(6)
+        size_hint_y: 1 if root.ancho_apaisado else 0.46
         MedidorAfinador:
-            size_hint_y: None
-            height: dp(138)
+            id: medidor_afinador
             tolerancia: root.tolerancia
-            cents: None if root.desviacion is None else max(-50, min(50, root.desviacion))
+            afinada: root.afinada
+            estado_clave: root.estado_clave
+            texto_guia: root.estado
+            nota_texto: root.nota_corta
+            frecuencia_texto: root.frecuencia
+            cents: None if root.desviacion is None else max(-20.0, min(20.0, root.desviacion))
+            cents_reales: root.desviacion
             color_aguja: root.color_estado
-        Etiqueta:
-            text: root.nota
+        # Píldora gel de estado con la desviación en cents
+        AnchorLayout:
+            size_hint_y: None
+            height: dp(34)
+            Label:
+                id: pildora_estado_afinador
+                text: (("✓  Afinada · " if root.afinada else ("↑  " if root.estado_clave == "grave" else ("↓  " if root.estado_clave == "aguda" else ""))) + ("{:+.1f} cents".format(root.desviacion).replace(".", ",") if root.desviacion is not None else ("Afinada" if root.afinada else "— cents")))
+                font_name: T.FUENTE_TEXTO
+                bold: True
+                font_size: sp(14 * app.escala_fuente)
+                color: T.SOBRE_PRIMARIO if (root.afinada or root.estado_clave in ("grave", "aguda")) else T.PRIMARIO_OSCURO
+                size_hint: None, None
+                height: dp(32)
+                width: max(dp(150), self.texture_size[0] + dp(36))
+                halign: "center"
+                valign: "middle"
+                text_size: None, self.height
+                canvas.before:
+                    Color:
+                        rgba: T.SOMBRA
+                    RoundedRectangle:
+                        pos: self.x, self.y - dp(2)
+                        size: self.size
+                        radius: [self.height / 2]
+                    Color:
+                        rgba: (1, 1, 1, 1) if textura_degradado(T.ESMERALDA, T.CORRECTO, "vertical") else T.CORRECTO
+                    RoundedRectangle:
+                        pos: self.pos
+                        size: self.size if root.afinada else (0, 0)
+                        radius: [self.height / 2]
+                        texture: textura_degradado(T.ESMERALDA, T.CORRECTO, "vertical")
+                    Color:
+                        rgba: (1, 1, 1, 1) if textura_degradado(T.ACENTO, T.DESAFINADO, "vertical") else T.ACENTO
+                    RoundedRectangle:
+                        pos: self.pos
+                        size: self.size if ((not root.afinada) and root.estado_clave in ("grave", "aguda")) else (0, 0)
+                        radius: [self.height / 2]
+                        texture: textura_degradado(T.ACENTO, T.DESAFINADO, "vertical")
+                    Color:
+                        rgba: T.SUPERFICIE_CONTROL
+                    RoundedRectangle:
+                        pos: self.pos
+                        size: self.size if not (root.afinada or root.estado_clave in ("grave", "aguda")) else (0, 0)
+                        radius: [self.height / 2]
+                    Color:
+                        rgba: 1, 1, 1, 0.34
+                    RoundedRectangle:
+                        pos: self.x + dp(3), self.y + self.height * 0.52
+                        size: max(dp(4), self.width - dp(6)), self.height * 0.40
+                        radius: [self.height * 0.25]
+                    Color:
+                        rgba: T.con_alfa(T.SOBRE_PRIMARIO, 0.70) if (root.afinada or root.estado_clave in ("grave", "aguda")) else T.BORDE_CONTROL
+                    Line:
+                        rounded_rectangle: (self.x, self.y, self.width, self.height, self.height / 2)
+                        width: dp(1.1)
+        Label:
+            text: (("Manual · " if root.manual is not None else "AUTO · ") + str(root.cuerda) + ".ª cuerda · Objetivo " + root.objetivo) if root.cuerda is not None else "AUTO · Toca cualquier cuerda o pulsa un orbe"
+            font_name: T.FUENTE_TEXTO
+            font_size: sp(12.5 * app.escala_fuente)
+            color: T.TINTA_SUAVE
             halign: "center"
-            color: T.PRIMARIO_OSCURO
-            font_name: T.FUENTE_TITULO
-            font_size: sp(31 * app.escala_fuente)
+            valign: "middle"
+            text_size: self.size
+            size_hint_y: None
+            height: dp(20)
+            shorten: True
+    # ---------------------------------------------------------------- Tarjeta 2: Clavijero
+    Superficie:
+        nivel: "vidrio"
+        radio: dp(T.RADIO_HERO)
+        orientation: "vertical"
+        padding: dp(12), dp(10), dp(12), dp(12)
+        spacing: dp(6)
+        size_hint_y: 1 if root.ancho_apaisado else 0.54
+        Label:
+            text: "Toca un orbe para oír su tono y fijar la cuerda" if root.ancho_apaisado else "Toca un orbe para oír y fijar la cuerda"
+            font_name: T.FUENTE_ROTULO
+            font_size: sp(12.5 * app.escala_fuente)
+            color: T.TINTA_SUAVE
+            halign: "center"
+            valign: "middle"
+            text_size: self.size
+            size_hint_y: None
+            height: dp(18)
+            shorten: True
+        ClavijeroGuitarraWidget:
+            id: clavijero_guitarra
+            notas_cuerdas: root.notas_cuerdas
+            cuerda_activa: root.cuerda
+            cuerdas_afinadas: root.cuerdas_afinadas
+            afinada_actual: root.afinada
+            referencia_activa: root.referencia_activa
+            modo_auto: root.modo_auto
+            al_pulsar_cuerda: lambda c: root.seleccionar_y_sonar(c, app.volumen_audio)
+        AnchorLayout:
+            size_hint_y: None
+            height: dp(44)
+            Boton:
+                id: boton_referencia_afinador
+                variante: "primario"
+                icono: "volume-high"
+                texto: ("Tono de referencia · " + str(root.cuerda) + ".ª " + root.nota_corta) if root.cuerda is not None else "Tono de referencia"
+                size_hint: None, None
+                height: dp(42)
+                width: min(self.parent.width, dp(340)) if self.parent else dp(260)
+                disabled: root.cuerda is None or root.referencia_activa or root.guia_sonando or root.microfono_ocupado
+                opacity: 0.55 if self.disabled else 1.0
+                on_release: root.reproducir(app.volumen_audio)
         Secundario:
-            text: "Detectada " + root.frecuencia + "   ·   Objetivo " + root.objetivo
+            text: root.error_salida
+            visible: bool(root.error_salida)
+            color: T.ERROR
             halign: "center"
-        Etiqueta:
-            text: "— cents" if root.desviacion is None else "{:+.1f} cents".format(root.desviacion).replace(".", ",")
-            halign: "center"
-            bold: True
-        Etiqueta:
-            text: root.estado
-            halign: "center"
-            bold: True
-            color: mezcla(T.PRIMARIO_OSCURO, root.color_estado, 0.55)
-    GrupoOpciones:
-        ancho_minimo: dp(66)
-        max_columnas: 6
-        OpcionCuerdaAfinador:
-            panel: root
-            numero: 1
-        OpcionCuerdaAfinador:
-            panel: root
-            numero: 2
-        OpcionCuerdaAfinador:
-            panel: root
-            numero: 3
-        OpcionCuerdaAfinador:
-            panel: root
-            numero: 4
-        OpcionCuerdaAfinador:
-            panel: root
-            numero: 5
-        OpcionCuerdaAfinador:
-            panel: root
-            numero: 6
-    Boton:
-        variante: "secundario"
-        texto: "Reproducir nota objetivo"
-        icono: "volume-high"
-        disabled: root.cuerda is None or root.referencia_activa or root.guia_sonando or root.microfono_ocupado
-        on_release: root.reproducir(app.volumen_audio)
-    Secundario:
-        text: root.error_salida
-        visible: bool(root.error_salida)
-        color: T.ERROR
-        halign: "center"
+
+# ==========================================================================================
+#  Afinador de Guitarra (vista dedicada)
+# ==========================================================================================
+
+<AfinadorScreen>:
+    name: "afinador"
+    BoxLayout:
+        orientation: "vertical"
+        # Barra superior vítrea: Volver + píldora de afinación + switch gel AUTO
+        BoxLayout:
+            size_hint_y: None
+            height: dp(T.ALTO_BARRA) + dp(8)
+            padding: [max(dp(12), (self.width - dp(1180)) / 2), dp(8), max(dp(12), (self.width - dp(1180)) / 2), dp(8)]
+            spacing: dp(10)
+            canvas.before:
+                Color:
+                    rgba: T.con_alfa(T.SUPERFICIE, 0.62)
+                Rectangle:
+                    pos: self.pos
+                    size: self.size
+                Color:
+                    rgba: 1, 1, 1, 0.55
+                Rectangle:
+                    pos: self.x, self.top - dp(1.5)
+                    size: self.width, dp(1.5)
+                Color:
+                    rgba: T.con_alfa(T.BORDE, 0.80)
+                Line:
+                    points: [self.x, self.y, self.right, self.y]
+                    width: dp(1)
+            BotonIcono:
+                icono: "arrow-left"
+                variante: "secundario"
+                pos_hint: {"center_y": .5}
+                on_release: app.atras()
+            TarjetaPulsable:
+                id: btn_selector_afinacion
+                nivel: "vidrio"
+                orientation: "horizontal"
+                size_hint: None, None
+                height: dp(46)
+                width: min(dp(360), max(dp(150), root.width - dp(190)))
+                radio: self.height / 2
+                padding: dp(8), dp(4), dp(14), dp(4)
+                spacing: dp(8)
+                pos_hint: {"center_y": .5}
+                fondo: T.SUPERFICIE_CONTROL
+                borde: T.con_alfa(T.PRIMARIO_AQUA, 0.45)
+                on_release: app.abrir_menu_afinacion(self)
+                Widget:
+                    size_hint: None, None
+                    size: dp(32), dp(32)
+                    pos_hint: {"center_y": .5}
+                    canvas.before:
+                        Color:
+                            rgba: (1, 1, 1, 1) if textura_degradado(T.PRIMARIO_AQUA, T.ESMERALDA, "vertical") else T.PRIMARIO_AQUA
+                        Ellipse:
+                            pos: self.pos
+                            size: self.size
+                            texture: textura_degradado(T.PRIMARIO_AQUA, T.ESMERALDA, "vertical")
+                        Color:
+                            rgba: 1, 1, 1, 0.40
+                        Ellipse:
+                            pos: self.x + self.width * 0.18, self.y + self.height * 0.52
+                            size: self.width * 0.64, self.height * 0.36
+                    Icono:
+                        icono: "guitar-acoustic"
+                        color: T.SOBRE_PRIMARIO
+                        font_size: sp(18)
+                        pos: self.parent.pos
+                        size: self.parent.size
+                Label:
+                    text: ("Guitarra 6 cuerdas · " + app.texto_afinacion_corta + "  ▾") if (self.parent and self.parent.width >= dp(290)) else (app.texto_afinacion_corta + "  ▾")
+                    font_name: T.FUENTE_TEXTO
+                    bold: True
+                    font_size: sp(14 * app.escala_fuente)
+                    color: T.PRIMARIO_OSCURO
+                    halign: "left"
+                    valign: "middle"
+                    text_size: self.size
+                    shorten: True
+                    shorten_from: "right"
+            Widget:
+            BoxLayout:
+                orientation: "horizontal"
+                size_hint: None, None
+                height: dp(40)
+                width: self.minimum_width
+                spacing: dp(8)
+                pos_hint: {"center_y": .5}
+                Label:
+                    text: "AUTO"
+                    font_name: T.FUENTE_ROTULO
+                    bold: True
+                    font_size: sp(12.5 * app.escala_fuente)
+                    color: T.PRIMARIO if panel_afinador_vista.modo_auto else T.TINTA_TENUE
+                    size_hint_x: None
+                    width: self.texture_size[0]
+                    valign: "middle"
+                SwitchAutoAfinador:
+                    id: switch_auto_afinador
+                    size_hint: None, None
+                    size: dp(56), dp(32)
+                    pos_hint: {"center_y": .5}
+                    activo: panel_afinador_vista.modo_auto
+                    on_release: panel_afinador_vista.alternar_auto()
+        # Contenido: dos tarjetas vítreas (apaisado) o apiladas (vertical), sin huecos muertos
+        AnchorLayout:
+            padding: [max(dp(12), (self.width - dp(1180)) / 2), dp(12), max(dp(12), (self.width - dp(1180)) / 2), dp(12)]
+            AfinadorWidget:
+                id: panel_afinador_vista
+                size_hint: 1, 1
+                afinacion: app.afinacion_guitarra
+                la4: app.la4
+                umbral_dbfs: app.umbral_microfono_dbfs
+                guia_sonando: app.reproduciendo_audio
+        BarraNavegacionMovil:
+            id: nav_movil_afinador
+            activa: "afinador"
+
 
 <AjustesScreen>:
     name: "ajustes"
@@ -2157,7 +2349,7 @@ ScreenManager:
                             icono: "waveform"
                             titulo: "Ruido de fondo"
                             ayuda: "Desactivado: se usa la sensibilidad manual." if app.sensibilidad_manual else app.texto_calibracion
-                            disabled: app.sensibilidad_manual or panel_afinador.referencia_activa
+                            disabled: app.sensibilidad_manual
                             opacity: 0.45 if app.sensibilidad_manual else 1.0
                             Boton:
                                 variante: "primario"
@@ -2203,7 +2395,7 @@ ScreenManager:
                                 icono: "tune-vertical"
                                 texto: "Ajustar sensibilidad"
                                 height: dp(44)
-                                disabled: not app.sensibilidad_manual or panel_afinador.referencia_activa
+                                disabled: not app.sensibilidad_manual
                                 opacity: 0.45 if self.disabled else 1.0
                                 on_release: app.abrir_ajuste_sensibilidad()
                         TarjetaAjuste:
@@ -2248,16 +2440,10 @@ ScreenManager:
                                     activa: app.afinacion_guitarra == "re_abierta"
                                     on_release: app.cambiar_afinacion("re_abierta")
                             Boton:
-                                texto: "Cerrar afinador" if panel_afinador.abierto else "Abrir afinador de guitarra"
-                                icono: "chevron-up" if panel_afinador.abierto else "guitar-acoustic"
-                                variante: "secundario"
-                                on_release: app.alternar_afinador(panel_afinador)
-                            AfinadorWidget:
-                                id: panel_afinador
-                                afinacion: app.afinacion_guitarra
-                                la4: app.la4
-                                umbral_dbfs: app.umbral_microfono_dbfs
-                                guia_sonando: app.reproduciendo_audio
+                                texto: "Abrir afinador de guitarra"
+                                icono: "guitar-acoustic"
+                                variante: "primario"
+                                on_release: app.abrir_afinador()
                         TarjetaAjuste:
                             icono: "timer-outline"
                             titulo: "Evaluación"
